@@ -9,14 +9,14 @@ import { Aside } from '@astrojs/starlight/components';
 
 ## What is a Project?
 
-A Snipsy project is a **folder on disk** containing all your demo assets: text snippets, video clips, scripts, and configuration. Everything is stored as plain JSON files, so projects are easy to version control and share.
+A Snipsy project is a **folder on disk** containing all your demo assets: text snippets, video clips, automations, and configuration. Everything is stored as plain JSON files, so projects are easy to version control and share.
 
 ## Folder Structure
 
 ```
 my-demo-project/
 ├── project.json           # Project metadata + all snippets
-├── scripts/               # Automation scripts (JSON)
+├── automations/           # Automations (JSON)
 │   └── build-demo.json
 ├── images/                # Images embedded in text snippets ({{image:key}})
 │   └── logo.png
