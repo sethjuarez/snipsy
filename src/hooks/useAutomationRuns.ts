@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getBackend } from "../services";
-import type { ReviewRequest, RunKind, RunProgress, RunResult, Script } from "../types";
+import type { ProjectVariable, ReviewRequest, RunKind, RunProgress, RunResult, Script } from "../types";
 import { prepareFingerprint, readLastPrepare, recordLastPrepare, runResultToast } from "../utils/automationRuns";
 
 export interface ActiveRun {
@@ -14,18 +14,21 @@ interface Options {
   projectPath: string | null;
   automations: Script[];
   prepareIds: string[];
+  variables?: ProjectVariable[];
   showToast: (title: string, detail?: string, tone?: "success" | "error" | "warning" | "info") => void;
   /** Called with every automation (not Prepare) result started from the app. */
   onAutomationResult?: (scriptId: string, result: RunResult | Error) => void;
 }
 
+const NO_VARIABLES: ProjectVariable[] = [];
+
 /** Runs automations and Prepare from the app, and follows runs started by hotkeys or Stream Deck. */
-export function useAutomationRuns({ projectPath, automations, prepareIds, showToast, onAutomationResult }: Options) {
+export function useAutomationRuns({ projectPath, automations, prepareIds, variables = NO_VARIABLES, showToast, onAutomationResult }: Options) {
   const backend = getBackend();
   const [appRun, setAppRun] = useState<ActiveRun | null>(null);
   const [liveProgress, setLiveProgress] = useState<RunProgress | null>(null);
   const [review, setReview] = useState<{ request: ReviewRequest; scriptId?: string } | null>(null);
-  const fingerprint = useMemo(() => prepareFingerprint(prepareIds, automations), [prepareIds, automations]);
+  const fingerprint = useMemo(() => prepareFingerprint(prepareIds, automations, variables), [prepareIds, automations, variables]);
   const [lastPrepareAt, setLastPrepareAt] = useState<string | null>(null);
   const appRunIds = useRef(new Set<string>());
 

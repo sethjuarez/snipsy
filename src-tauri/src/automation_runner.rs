@@ -326,8 +326,15 @@ pub fn resolve_wait(
     let target = match target {
         WaitForTarget::Url => {
             let url = url.unwrap_or("").trim();
+            let parsed_ok = reqwest::Url::parse(url)
+                .map(|parsed| {
+                    matches!(parsed.scheme(), "http" | "https")
+                        && parsed.host_str().is_some_and(|host| !host.is_empty())
+                })
+                .unwrap_or(false);
             if !(url.starts_with("http://") || url.starts_with("https://"))
                 || url.chars().any(char::is_control)
+                || !parsed_ok
             {
                 return Err("Wait for URL needs an http:// or https:// address.".into());
             }
@@ -640,6 +647,9 @@ fn run_step(env: &dyn RunEnv, step: &PlanStep, cancel: &AtomicBool) -> Result<St
                     }
                 }
             }
+            if cancel.load(Ordering::SeqCst) {
+                return Ok(StepOutcome::Cancelled);
+            }
             env.launch(spec).map(|_| StepOutcome::Done(None))
         }
         PlanAction::WaitFor { target, timeout } => wait_for(env, target, *timeout, cancel),
@@ -753,6 +763,13 @@ pub fn execute_plan(
                 status = RunStatus::Cancelled;
                 break;
             }
+            Err(_) if cancel.load(Ordering::SeqCst) => {
+                // A failure caused by stopping (or racing with it) is a cancel, not a failure.
+                steps[index].status = StepStatus::Cancelled;
+                emit(&steps, index);
+                status = RunStatus::Cancelled;
+                break;
+            }
             Err(error) => {
                 steps[index].status = StepStatus::Failed;
                 steps[index].detail = Some(error.clone());
@@ -778,6 +795,10 @@ pub fn execute_plan(
         }
     }
 
+    // A cancel that lands while the last action finishes is still reported as cancelled.
+    if status == RunStatus::Succeeded && cancel.load(Ordering::SeqCst) {
+        status = RunStatus::Cancelled;
+    }
     let finished = steps
         .iter()
         .filter(|step| matches!(step.status, StepStatus::Succeeded | StepStatus::Skipped))
@@ -1294,12 +1315,25 @@ fn probe_target(target: &WaitTarget, timeout: Duration) -> Result<(), String> {
     match target {
         WaitTarget::Port { host, port } => {
             use std::net::{TcpStream, ToSocketAddrs};
-            let addresses = (host.as_str(), *port)
-                .to_socket_addrs()
-                .map_err(|e| format!("Couldn't resolve {host}: {e}"))?;
+            let deadline = Instant::now() + timeout;
+            // Name lookup can't be given a timeout, so it runs on its own thread
+            // and the probe stops waiting for it at the deadline.
+            let (sender, receiver) = std::sync::mpsc::channel();
+            let lookup = (host.clone(), *port);
+            std::thread::spawn(move || {
+                let _ = sender.send(lookup.to_socket_addrs().map(Vec::from_iter));
+            });
+            let addresses = match receiver.recv_timeout(timeout) {
+                Ok(result) => result.map_err(|e| format!("Couldn't resolve {host}: {e}"))?,
+                Err(_) => return Err(format!("Looking up {host} took too long")),
+            };
             let mut last = format!("{host} has no addresses");
             for address in addresses {
-                match TcpStream::connect_timeout(&address, timeout) {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    break;
+                }
+                match TcpStream::connect_timeout(&address, remaining) {
                     Ok(_) => return Ok(()),
                     Err(error) => last = error.to_string(),
                 }
@@ -1347,9 +1381,25 @@ fn http_probe(url: &str, timeout: Duration) -> Result<(), String> {
         if rustls::crypto::CryptoProvider::get_default().is_none() {
             let _ = rustls::crypto::ring::default_provider().install_default();
         }
+        let loopback = is_loopback_url(&url);
+        // The certificate exemption is only for loopback, so it must not follow a redirect elsewhere.
+        let redirects = if loopback {
+            reqwest::redirect::Policy::custom(|attempt| {
+                if attempt.previous().len() >= 10 {
+                    attempt.error("too many redirects")
+                } else if is_loopback_url(attempt.url().as_str()) {
+                    attempt.follow()
+                } else {
+                    attempt.error("a localhost check can't redirect to another host")
+                }
+            })
+        } else {
+            reqwest::redirect::Policy::limited(10)
+        };
         let client = reqwest::blocking::Client::builder()
             .timeout(timeout)
-            .tls_danger_accept_invalid_certs(is_loopback_url(&url))
+            .redirect(redirects)
+            .tls_danger_accept_invalid_certs(loopback)
             .build()
             .map_err(|error| error_chain(&error))?;
         let response = client
@@ -1564,6 +1614,7 @@ mod tests {
         probes: Mutex<VecDeque<Result<(), String>>>,
         probe_count: Mutex<usize>,
         cancel_after_probes: Option<(usize, Arc<AtomicBool>)>,
+        probe_cost: Duration,
         events: Mutex<Vec<RunProgress>>,
     }
 
@@ -1600,6 +1651,7 @@ mod tests {
         }
         fn probe(&self, target: &WaitTarget, _timeout: Duration) -> Result<(), String> {
             self.log.lock().unwrap().push(format!("probe {target}"));
+            *self.elapsed.lock().unwrap() += self.probe_cost;
             let mut count = self.probe_count.lock().unwrap();
             *count += 1;
             if let Some((after, cancel)) = &self.cancel_after_probes {
@@ -1809,6 +1861,52 @@ mod tests {
             env.elapsed()
         );
         assert!(!env.log().iter().any(|line| line.starts_with("open")));
+    }
+
+    #[test]
+    fn cancel_landing_while_the_last_wait_succeeds_is_still_cancelled() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let env = FakeEnv {
+            probes: Mutex::new(VecDeque::from([Ok(())])),
+            cancel_after_probes: Some((1, cancel.clone())),
+            ..Default::default()
+        };
+        let plan = plan(
+            RunKind::Automation,
+            vec![step("a", "Server", wait_port(5173, 30))],
+        );
+        let result = execute_plan(&plan, "run-1", RunSource::App, &env, &cancel);
+        assert_eq!(result.status, RunStatus::Cancelled);
+        assert_eq!(result.message, "Cancelled after 1 of 1 step.");
+    }
+
+    #[test]
+    fn cancel_landing_while_a_wait_times_out_is_cancelled_not_failed() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let env = FakeEnv {
+            cancel_after_probes: Some((1, cancel.clone())),
+            probe_cost: Duration::from_secs(2),
+            ..Default::default()
+        };
+        // The deadline passes during the first probe, so the wait would time out.
+        let plan = plan(
+            RunKind::Automation,
+            vec![step("a", "Server", wait_port(5173, 1))],
+        );
+        let result = execute_plan(&plan, "run-1", RunSource::App, &env, &cancel);
+        assert_eq!(result.status, RunStatus::Cancelled);
+        assert_eq!(statuses(&result), [StepStatus::Cancelled]);
+    }
+
+    #[test]
+    fn wait_urls_without_a_host_fail_planning() {
+        for url in ["https://", "https://:80", "http://"] {
+            assert!(
+                resolve_wait(WaitForTarget::Url, Some(url), None, None, None).is_err(),
+                "{url}"
+            );
+        }
+        assert!(resolve_wait(WaitForTarget::Url, Some("http://localhost:3000/health"), None, None, None).is_ok());
     }
 
     #[test]

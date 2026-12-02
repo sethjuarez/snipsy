@@ -68,7 +68,7 @@ export function contributionSearchText(contribution: AutomationContribution): st
   return contributionTextFields(contribution).map(([, text]) => text);
 }
 
-/** One argument per line; blank lines are dropped when saved. */
+/** One argument per line; trailing blank lines are dropped when saved. */
 export const argsToText = (args: readonly string[] | undefined) => (args ?? []).join("\n");
 export const textToArgs = (text: string) => text.split(/\r?\n/);
 
@@ -82,13 +82,15 @@ export function timeoutMsFromSeconds(seconds: number): number {
   return Math.min(MAX_WAIT_TIMEOUT_SECONDS, Math.max(MIN_WAIT_TIMEOUT_SECONDS, whole)) * 1000;
 }
 
-/** Cleans editor-only state before a save: blank arguments, unused wait fields, default timeout. */
+/** Cleans editor-only state before a save: trailing blank arguments, unused wait fields, default timeout. */
 export function normalizeContribution(contribution: AutomationContribution): AutomationContribution {
   switch (contribution.kind) {
     case "openSite":
       return contribution;
     case "launchApp": {
-      const args = (contribution.args ?? []).filter((arg) => arg.trim() !== "");
+      // Only trailing blank lines are editor leftovers; anything between arguments is kept so positions don't shift.
+      const args = [...(contribution.args ?? [])];
+      while (args.length && args[args.length - 1].trim() === "") args.pop();
       const workingDir = contribution.workingDir?.trim() ? contribution.workingDir : undefined;
       return {
         id: contribution.id,

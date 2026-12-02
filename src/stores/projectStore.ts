@@ -177,6 +177,9 @@ function queueDemoHotkeySync(task: () => Promise<void>): Promise<void> {
   return demoHotkeySync;
 }
 
+/** Prepare list saves run one at a time, in the order they were made. */
+let prepareSaves: Promise<unknown> = Promise.resolve();
+
 export const useProjectStore = create<ProjectState>((set, get) => ({
   projectPath: null,
   projectName: null,
@@ -236,8 +239,19 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   setPrepareAutomationIds: async (ids) => {
     const path = get().projectPath;
     if (!path) throw new Error("No project is open.");
-    const project = await backend.savePrepareAutomations(path, ids);
-    set({ prepareAutomationIds: project.prepareAutomationIds ?? [] });
+    // Show the change right away so quick successive edits build on it, and save in order.
+    const previous = get().prepareAutomationIds;
+    set({ prepareAutomationIds: ids });
+    const save = prepareSaves.then(() => backend.savePrepareAutomations(path, ids));
+    prepareSaves = save.catch(() => undefined);
+    const current = () => get().projectPath === path && get().prepareAutomationIds === ids;
+    try {
+      const project = await save;
+      if (current()) set({ prepareAutomationIds: project.prepareAutomationIds ?? [] });
+    } catch (error) {
+      if (current()) set({ prepareAutomationIds: previous });
+      throw error;
+    }
   },
 
   closeProject: () => {

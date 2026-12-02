@@ -41,8 +41,11 @@ describe("automation contributions", () => {
   });
 
   it("drops editor-only state on save", () => {
-    expect(normalizeContribution({ id: "1", kind: "launchApp", title: "", path: "app", args: ["", "  ", "--x"], workingDir: " ", skipIfRunning: false }))
+    expect(normalizeContribution({ id: "1", kind: "launchApp", title: "", path: "app", args: ["--x", "", " "], workingDir: " ", skipIfRunning: false }))
       .toEqual({ id: "1", kind: "launchApp", title: "", path: "app", args: ["--x"] });
+    // Blank arguments between others keep their place.
+    expect(normalizeContribution({ id: "1", kind: "launchApp", title: "", path: "app", args: ["--value", "", "end"] }))
+      .toEqual({ id: "1", kind: "launchApp", title: "", path: "app", args: ["--value", "", "end"] });
     expect(normalizeContribution({ id: "2", kind: "waitFor", title: "", target: "port", url: "http://old", host: "", port: 80, timeoutMs: 30_000 }))
       .toEqual({ id: "2", kind: "waitFor", title: "", target: "port", port: 80 });
     expect(normalizeContribution({ id: "3", kind: "waitFor", title: "", target: "url", url: "http://a", host: "h", port: 1, timeoutMs: 5000 }))

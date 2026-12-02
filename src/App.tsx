@@ -517,6 +517,7 @@ function App() {
     projectPath,
     automations,
     prepareIds: prepareAutomationIds,
+    variables: projectVariables,
     showToast,
     onAutomationResult: recordAutomationRun,
   });

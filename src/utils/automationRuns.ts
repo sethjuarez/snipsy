@@ -1,4 +1,5 @@
-import type { RunResult, RunStepResult, Script } from "../types";
+import type { ProjectVariable, RunResult, RunStepResult, Script } from "../types";
+import { automationVariables } from "./variableUsage";
 
 export interface RunToast {
   title: string;
@@ -33,10 +34,12 @@ export function prepareDisabledReason(state: { demoMode: boolean; running: boole
   return null;
 }
 
-/** Changes whenever the Prepare list or any included automation changes, so a stale "last completed" isn't shown. */
-export function prepareFingerprint(ids: readonly string[], automations: readonly Script[]): string {
+/** Changes whenever the Prepare list, an included automation, or a variable it uses changes, so a stale "last completed" isn't shown. */
+export function prepareFingerprint(ids: readonly string[], automations: readonly Script[], variables: readonly ProjectVariable[] = []): string {
   const included = ids.map((id) => automations.find((script) => script.id === id) ?? { id });
-  const text = JSON.stringify(included);
+  const used = new Set(included.flatMap((script) => ("title" in script ? automationVariables(script) : [])));
+  const values = variables.filter((variable) => used.has(variable.name)).map(({ name, value }) => [name, value]);
+  const text = JSON.stringify([included, values]);
   let hash = 0x811c9dc5;
   for (let index = 0; index < text.length; index++) {
     hash ^= text.charCodeAt(index);

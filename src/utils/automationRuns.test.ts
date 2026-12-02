@@ -80,6 +80,13 @@ describe("last Prepare record", () => {
     expect(prepareFingerprint(["a"], [a, script("c")])).toBe(prepareFingerprint(["a"], [a]));
   });
 
+  it("changes fingerprint when a variable an included automation uses changes", () => {
+    const a = script("a", "https://{{var:host}}/");
+    const base = prepareFingerprint(["a"], [a], [{ name: "host", value: "one" }, { name: "other", value: "x" }]);
+    expect(prepareFingerprint(["a"], [a], [{ name: "host", value: "two" }, { name: "other", value: "x" }])).not.toBe(base);
+    expect(prepareFingerprint(["a"], [a], [{ name: "host", value: "one" }, { name: "other", value: "y" }])).toBe(base);
+  });
+
   it("only returns a completion for the same project and setup", () => {
     const storage = new MemoryStorage();
     recordLastPrepare("/p1", "f1", "2024-01-01T00:00:00Z", storage);
