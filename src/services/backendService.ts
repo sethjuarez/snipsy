@@ -8,6 +8,8 @@ import type {
   MonitorInfo,
   PauseStop,
   ProjectImage,
+  RunProgress,
+  RunResult,
   Script,
   StreamDeckButton,
   TextSnippet,
@@ -130,7 +132,20 @@ export interface BackendService {
   saveAutomation(projectPath: string, script: Script): Promise<void>;
   loadAutomations(projectPath: string): Promise<Script[]>;
   deleteAutomation(projectPath: string, id: string): Promise<void>;
-  runAutomation(projectPath: string, scriptId: string): Promise<string>;
+  /** Run one automation. Launches that haven't been reviewed come back as `reviewRequired`. */
+  runAutomation(projectPath: string, scriptId: string): Promise<RunResult>;
+  /** Run the project's Prepare list in order. Refused during a live demo. */
+  runPrepare(projectPath: string): Promise<RunResult>;
+  /** Run the reviewed plan exactly as shown; `remember` trusts it on this machine. */
+  approveAutomationReview(reviewId: string, remember: boolean): Promise<RunResult>;
+  dismissAutomationReview(reviewId: string): Promise<void>;
+  /** Ask the running automation or Prepare to stop; false when nothing runs. */
+  cancelAutomationRun(): Promise<boolean>;
+  /** Save which automations Prepare runs, in order; returns the saved project. */
+  savePrepareAutomations(projectPath: string, ids: string[]): Promise<Project>;
+  /** Step updates for any run, including hotkey and Stream Deck runs. Returns an unsubscribe. */
+  onAutomationProgress(handler: (progress: RunProgress) => void): Promise<() => void>;
+  onAutomationFinished(handler: (result: RunResult) => void): Promise<() => void>;
   activateDemoTray(): Promise<void>;
   deactivateDemoTray(): Promise<void>;
   isElevated(): Promise<boolean>;

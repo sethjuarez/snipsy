@@ -31,6 +31,9 @@ import VariablesView from "./components/VariablesView";
 import { variableUsage } from "./utils/variableUsage";
 import type { SettingsSectionId } from "./utils/settings";
 import { DemoPreflightPanel, DemoStartDialog } from "./components/DemoPreflight";
+import AutomationReviewDialog from "./components/AutomationReviewDialog";
+import { useAutomationRuns } from "./hooks/useAutomationRuns";
+import { prepareDisabledReason } from "./utils/automationRuns";
 import { computePreflight, liveArmedCount, shouldConfirmDemoStart } from "./utils/preflight";
 import { getBackend } from "./services";
 import { describeArchive, exportOpenProject } from "./utils/projectArchive";
@@ -38,7 +41,7 @@ import { auditaurListen } from "./services/auditaur";
 import { collectHotkeyOwners, describeHotkeyIssues, type HotkeyOwner } from "./utils/hotkeys";
 import { duplicateAutomation, duplicateTextSnippet, duplicateVideoSnippet } from "./utils/duplicate";
 import { toastDuration, upsertToast } from "./utils/toasts";
-import type { TextSnippet, VideoSnippet, Script, ImportedVideo } from "./types";
+import type { TextSnippet, VideoSnippet, Script, ImportedVideo, RunResult } from "./types";
 import type { AppView } from "./components/Sidebar";
 
 const DEMO_HOTKEY_TOAST_ID = "demo-hotkey-issues";
@@ -76,6 +79,8 @@ function App() {
   const automations = useProjectStore((s) => s.automations);
   const saveAutomation = useProjectStore((s) => s.saveAutomation);
   const deleteAutomationFromStore = useProjectStore((s) => s.deleteAutomation);
+  const prepareAutomationIds = useProjectStore((s) => s.prepareAutomationIds);
+  const setPrepareAutomationIds = useProjectStore((s) => s.setPrepareAutomationIds);
   const demoMode = useProjectStore((s) => s.demoMode);
   const enterDemoMode = useProjectStore((s) => s.enterDemoMode);
   const exitDemoMode = useProjectStore((s) => s.exitDemoMode);
@@ -93,7 +98,6 @@ function App() {
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [clipEditingVideo, setClipEditingVideo] = useState<ImportedVideo | null>(null);
-  const [runningScriptId, setRunningScriptId] = useState<string | null>(null);
   const [automationRunHistory, setAutomationRunHistory] = useState<AutomationRunHistoryItem[]>([]);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const clipEditorRef = useRef<ClipEditorHandle>(null);
@@ -498,41 +502,35 @@ function App() {
     }
   };
 
-  const handleRunScript = useCallback(async (scriptId: string) => {
-    if (!projectPath) return;
-    const scriptTitle = automations.find((script) => script.id === scriptId)?.title ?? "Automation";
-    setRunningScriptId(scriptId);
-    try {
-      const message = await backend.runAutomation(projectPath, scriptId);
-      showToast("Automation completed", message, "success");
-      const historyItem: AutomationRunHistoryItem = {
-        scriptId,
-        title: scriptTitle,
-        status: "success",
-        message,
-        completedAt: new Date().toISOString(),
-      };
-      setAutomationRunHistory((items) => [
-        historyItem,
-        ...items,
-      ].slice(0, 10));
-    } catch (e) {
-      showToast("Automation failed", String(e), "error");
-      const historyItem: AutomationRunHistoryItem = {
-        scriptId,
-        title: scriptTitle,
-        status: "error",
-        message: String(e),
-        completedAt: new Date().toISOString(),
-      };
-      setAutomationRunHistory((items) => [
-        historyItem,
-        ...items,
-      ].slice(0, 10));
-    } finally {
-      setRunningScriptId(null);
-    }
-  }, [projectPath, automations, showToast]);
+  const recordAutomationRun = useCallback((scriptId: string, outcome: RunResult | Error) => {
+    const scriptTitle = useProjectStore.getState().automations.find((script) => script.id === scriptId)?.title ?? "Automation";
+    const historyItem: AutomationRunHistoryItem = {
+      scriptId,
+      title: scriptTitle,
+      status: outcome instanceof Error ? "error" : outcome.status === "succeeded" ? "success" : outcome.status === "cancelled" ? "cancelled" : "error",
+      message: outcome.message,
+      completedAt: new Date().toISOString(),
+    };
+    setAutomationRunHistory((items) => [historyItem, ...items].slice(0, 10));
+  }, []);
+  const runs = useAutomationRuns({
+    projectPath,
+    automations,
+    prepareIds: prepareAutomationIds,
+    showToast,
+    onAutomationResult: recordAutomationRun,
+  });
+  const handleRunScript = runs.startAutomation;
+  const runningScriptId = runs.activeRun?.scriptId ?? null;
+  const prepareDisabled = prepareDisabledReason({ demoMode, running: runs.running, prepareCount: prepareAutomationIds.length });
+  const activeRunLabel = runs.activeRun
+    ? runs.activeRun.progress
+      ? `${runs.activeRun.title}: ${runs.activeRun.progress.stepIndex + 1}/${runs.activeRun.progress.stepCount} ${runs.activeRun.progress.step.label}`
+      : `Running ${runs.activeRun.title}…`
+    : null;
+  const savePrepareList = useCallback((ids: string[]) => {
+    setPrepareAutomationIds(ids).catch((error) => showToast("Couldn't update Prepare", String(error), "error"));
+  }, [setPrepareAutomationIds, showToast]);
 
   const startDemo = () => {
     enterDemoMode().catch((error) => showToast("Couldn't start the demo", String(error), "error", "demo-start"));
@@ -586,7 +584,14 @@ function App() {
   // ── Main app layout ──
   return (
     <div className="flex flex-col h-screen" style={{ backgroundColor: "var(--color-surface)" }}>
-      <TitleBar projectName={projectName} demoMode={demoMode} onToggleDemo={handleToggleDemo} onOpenSettings={openSettings} />
+      <TitleBar
+        projectName={projectName}
+        demoMode={demoMode}
+        onToggleDemo={handleToggleDemo}
+        onOpenSettings={openSettings}
+        prepare={{ onPrepare: () => void runs.startPrepare(), disabledReason: prepareDisabled, lastCompletedAt: runs.lastPrepareAt }}
+        activeRun={activeRunLabel ? { label: activeRunLabel, onCancel: runs.cancelRun } : null}
+      />
 
       <div className="flex flex-1 overflow-hidden">
         <Sidebar activeView={activeView} collapsed={sidebarCollapsed} onCollapsedChange={setSidebarCollapsed} onViewChange={changeView} warnings={{ variables: missingVariableCount > 0 ? `${missingVariableCount} used but not defined` : undefined }} onCloseProject={() => guardEditorExit(() => void closeProject())} onExportProject={() => void handleExportProject()} />
@@ -823,6 +828,9 @@ function App() {
                     runningScriptId={runningScriptId}
                     runHistory={automationRunHistory}
                     hotkeyOwners={hotkeyOwners}
+                    prepareIds={prepareAutomationIds}
+                    onPrepareChange={savePrepareList}
+                    lastPrepareAt={runs.lastPrepareAt}
                   />
                 )}
               </>
@@ -879,6 +887,14 @@ function App() {
       )}
 
       {settingsDialog}
+      {runs.review && (
+        <AutomationReviewDialog
+          review={runs.review}
+          onRunOnce={() => void runs.approveReview(false)}
+          onTrust={() => void runs.approveReview(true)}
+          onCancel={runs.dismissReview}
+        />
+      )}
       {demoStartOpen && <DemoStartDialog preflight={preflight} onStart={startDemo} onClose={() => setDemoStartOpen(false)} />}
 
     </div>

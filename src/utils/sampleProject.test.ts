@@ -43,7 +43,7 @@ describe("sample project", () => {
     for (const item of [...texts, automation]) {
       expect(hotkeyProblem(item.hotkey, owners, item.id)).toBeNull();
     }
-    expect(automation.contributionGroups?.[0].contributions[0].url).toMatch(/^https:\/\//);
+    expect(automation.contributionGroups?.[0].contributions[0]).toMatchObject({ kind: "openSite", url: expect.stringMatching(/^https:\/\//) });
   });
 
   it("creates the project and saves its examples", async () => {

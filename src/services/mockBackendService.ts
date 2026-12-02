@@ -2,7 +2,7 @@ import type { BackendService, DemoModeOptions, HotkeyIssue, SnippetHotkey } from
 import { normalizeHotkey } from "../utils/hotkeys";
 import { clampRestoreDelay } from "../utils/settings";
 import { projectVariableProblems } from "../utils/snippetText";
-import type { AppSettings, ArchiveSummary, Project, ProjectData, ProjectVariable, ProjectImage, Script, StreamDeckButton, TextSnippet, VideoSnippet } from "../types";
+import type { AppSettings, ArchiveSummary, Project, ProjectData, ProjectVariable, ProjectImage, RunProgress, RunResult, RunStepResult, Script, StreamDeckButton, TextSnippet, VideoSnippet } from "../types";
 import { streamDeckIconToDataUrl } from "../utils/streamDeckIcons";
 
 const UNSUPPORTED_IMAGE = "Only PNG and JPEG images are supported.";
@@ -402,10 +402,158 @@ export class MockBackendService implements BackendService {
 
   async deleteAutomation(_projectPath: string, id: string): Promise<void> {
     this._automations = this._automations.filter((s) => s.id !== id);
+    const prepare = this.data.project.prepareAutomationIds?.filter((existing) => existing !== id);
+    this.data.project.prepareAutomationIds = prepare?.length ? prepare : undefined;
   }
 
-  async runAutomation(_projectPath: string, _scriptId: string): Promise<string> {
-    return "Automation completed";
+  // Runs are simulated: nothing launches, opens or connects in test mode.
+  private _trustedReviews = new Set<string>();
+  private _pendingReview: { reviewId: string; key: string; scripts: Script[]; kind: "automation" | "prepare" } | null = null;
+  private _progressHandlers = new Set<(progress: RunProgress) => void>();
+  private _finishedHandlers = new Set<(result: RunResult) => void>();
+
+  private simulateRun(kind: "automation" | "prepare", scripts: Script[]): RunResult {
+    const title = kind === "prepare" ? "Prepare" : (scripts[0]?.title ?? "Automation");
+    const runId = crypto.randomUUID();
+    const steps: RunStepResult[] = [];
+    const opened = new Set<string>();
+    for (const script of scripts) {
+      for (const group of script.contributionGroups ?? []) {
+        for (const contribution of group.contributions) {
+          const label = contribution.title?.trim()
+            || (contribution.kind === "openSite" ? contribution.url
+              : contribution.kind === "launchApp" ? `Launch ${contribution.path}`
+              : `Wait for ${contribution.target === "url" ? contribution.url : `port ${contribution.host || "localhost"}:${contribution.port}`}`);
+          const duplicate = contribution.kind === "openSite" && opened.has(contribution.url.trim());
+          if (contribution.kind === "openSite") opened.add(contribution.url.trim());
+          steps.push({
+            automationId: script.id,
+            automationTitle: script.title,
+            label,
+            kind: contribution.kind,
+            status: duplicate ? "skipped" : "succeeded",
+            detail: duplicate ? "Already opened in this run." : undefined,
+          });
+        }
+      }
+    }
+    steps.forEach((step, stepIndex) => {
+      for (const handler of this._progressHandlers) {
+        handler({
+          runId,
+          kind,
+          title,
+          stepIndex,
+          stepCount: steps.length,
+          automationIndex: Math.max(0, scripts.findIndex((s) => s.id === step.automationId)),
+          automationCount: scripts.length,
+          step,
+        });
+      }
+    });
+    const result: RunResult = {
+      runId,
+      kind,
+      title,
+      source: "app",
+      status: "succeeded",
+      message: steps.length ? `Ran ${steps.length} ${steps.length === 1 ? "step" : "steps"}.` : "Nothing to run.",
+      steps,
+    };
+    for (const handler of this._finishedHandlers) handler(result);
+    return result;
+  }
+
+  private startRun(kind: "automation" | "prepare", scripts: Script[]): RunResult {
+    const launches = scripts.flatMap((script) =>
+      (script.contributionGroups ?? []).flatMap((group) =>
+        group.contributions.flatMap((contribution) =>
+          contribution.kind === "launchApp"
+            ? [{
+                automationTitle: script.title,
+                label: contribution.title?.trim() || `Launch ${contribution.path}`,
+                program: contribution.path,
+                args: contribution.args ?? [],
+                workingDir: contribution.workingDir || "(project folder)",
+                skipIfRunning: contribution.skipIfRunning ?? false,
+              }]
+            : [],
+        ),
+      ),
+    );
+    const key = JSON.stringify(launches.map(({ automationTitle: _a, label: _l, ...spec }) => spec));
+    const title = kind === "prepare" ? "Prepare" : (scripts[0]?.title ?? "Automation");
+    if (launches.length && !this._trustedReviews.has(key)) {
+      const reviewId = crypto.randomUUID();
+      this._pendingReview = { reviewId, key, scripts, kind };
+      return {
+        kind,
+        title,
+        source: "app",
+        status: "reviewRequired",
+        message: "Review the programs this run launches.",
+        steps: [],
+        review: { reviewId, kind, title, launches },
+      };
+    }
+    return this.simulateRun(kind, scripts);
+  }
+
+  async runAutomation(_projectPath: string, scriptId: string): Promise<RunResult> {
+    const script = this._automations.find((s) => s.id === scriptId);
+    if (!script) throw new Error("Failed to read automation: not found");
+    return this.startRun("automation", [structuredClone(script)]);
+  }
+
+  async runPrepare(_projectPath: string): Promise<RunResult> {
+    if (this._demoMode) throw new Error("Prepare is off during a live demo. Stop the demo first.");
+    const ids = this.data.project.prepareAutomationIds ?? [];
+    if (!ids.length) {
+      throw new Error("Prepare has no automations yet. Turn on \u201cInclude in Prepare\u201d for an automation in Setup \u2192 Automations.");
+    }
+    const scripts = ids.map((id) => {
+      const script = this._automations.find((s) => s.id === id);
+      if (!script) throw new Error(`Prepare lists an automation that no longer exists (${id}).`);
+      return structuredClone(script);
+    });
+    return this.startRun("prepare", scripts);
+  }
+
+  async approveAutomationReview(reviewId: string, remember: boolean): Promise<RunResult> {
+    const pending = this._pendingReview;
+    this._pendingReview = null;
+    if (!pending || pending.reviewId !== reviewId) {
+      throw new Error("This review has expired. Run it again to review the launches.");
+    }
+    if (remember) this._trustedReviews.add(pending.key);
+    return this.simulateRun(pending.kind, pending.scripts);
+  }
+
+  async dismissAutomationReview(reviewId: string): Promise<void> {
+    if (this._pendingReview?.reviewId === reviewId) this._pendingReview = null;
+  }
+
+  async cancelAutomationRun(): Promise<boolean> {
+    return false;
+  }
+
+  async savePrepareAutomations(_projectPath: string, ids: string[]): Promise<Project> {
+    const cleaned = ids.map((id) => id.trim()).filter(Boolean);
+    if (new Set(cleaned).size !== cleaned.length) throw new Error("Prepare lists an automation twice.");
+    const missing = cleaned.find((id) => !this._automations.some((s) => s.id === id));
+    if (missing) throw new Error(`Automation "${missing}" doesn't exist in this project.`);
+    this.data.project = { ...this.data.project, prepareAutomationIds: cleaned.length ? cleaned : undefined };
+    return structuredClone(this.data.project);
+  }
+
+  async onAutomationProgress(handler: (progress: RunProgress) => void): Promise<() => void> {
+    this._progressHandlers.add(handler);
+    return () => this._progressHandlers.delete(handler);
+  }
+
+  async onAutomationFinished(handler: (result: RunResult) => void): Promise<() => void> {
+    this._finishedHandlers.add(handler);
+    return () => this._finishedHandlers.delete(handler);
   }
 
   async activateDemoTray(): Promise<void> {

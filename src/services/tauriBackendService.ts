@@ -1,6 +1,6 @@
-import { auditaurInvoke as invoke, untracedInvoke } from "./auditaur";
+import { auditaurInvoke as invoke, auditaurListen, untracedInvoke } from "./auditaur";
 import type { BackendService, DemoModeOptions, HotkeyIssue, SnippetHotkey } from "./backendService";
-import type { AppSettings, ArchiveSummary, Project, ProjectData, ProjectVariable, MonitorInfo, ProjectImage, StreamDeckButton, TextSnippet, VideoSnippet } from "../types";
+import type { AppSettings, ArchiveSummary, Project, ProjectData, ProjectVariable, MonitorInfo, ProjectImage, RunProgress, RunResult, StreamDeckButton, TextSnippet, VideoSnippet } from "../types";
 
 export class TauriBackendService implements BackendService {
   async createProject(
@@ -198,8 +198,36 @@ export class TauriBackendService implements BackendService {
     return invoke("delete_automation", { projectPath, id });
   }
 
-  async runAutomation(projectPath: string, scriptId: string): Promise<string> {
+  async runAutomation(projectPath: string, scriptId: string): Promise<RunResult> {
     return invoke("run_automation", { projectPath, scriptId });
+  }
+
+  async runPrepare(projectPath: string): Promise<RunResult> {
+    return invoke("run_prepare", { projectPath });
+  }
+
+  async approveAutomationReview(reviewId: string, remember: boolean): Promise<RunResult> {
+    return invoke("approve_automation_review", { reviewId, remember });
+  }
+
+  async dismissAutomationReview(reviewId: string): Promise<void> {
+    return invoke("dismiss_automation_review", { reviewId });
+  }
+
+  async cancelAutomationRun(): Promise<boolean> {
+    return invoke("cancel_automation_run");
+  }
+
+  async savePrepareAutomations(projectPath: string, ids: string[]): Promise<Project> {
+    return invoke("save_prepare_automations", { path: projectPath, ids });
+  }
+
+  async onAutomationProgress(handler: (progress: RunProgress) => void): Promise<() => void> {
+    return auditaurListen<RunProgress>("automation-run-progress", (event) => handler(event.payload));
+  }
+
+  async onAutomationFinished(handler: (result: RunResult) => void): Promise<() => void> {
+    return auditaurListen<RunResult>("automation-run-finished", (event) => handler(event.payload));
   }
 
   async activateDemoTray(): Promise<void> {
