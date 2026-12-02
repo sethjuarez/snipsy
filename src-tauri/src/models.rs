@@ -14,6 +14,9 @@ pub struct Project {
     pub variables: Vec<ProjectVariable>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token_grammar: Option<u32>,
+    /// Automations Prepare runs, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prepare_automation_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -213,7 +216,11 @@ pub struct AutomationContributionGroup {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum AutomationContribution {
     OpenSite {
         id: String,
@@ -221,6 +228,99 @@ pub enum AutomationContribution {
         title: Option<String>,
         url: String,
     },
+    /// Starts a program with an argument list; never goes through a shell.
+    LaunchApp {
+        id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        /// Absolute, or relative to the project folder.
+        path: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        args: Vec<String>,
+        /// Absolute, or relative to the project folder. Defaults to the project folder.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        working_dir: Option<String>,
+        /// Skip the launch when this executable is already running. Arguments aren't compared.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        skip_if_running: bool,
+    },
+    /// Waits until a URL answers 2xx or a TCP port accepts connections.
+    WaitFor {
+        id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        target: WaitForTarget,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        url: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        port: Option<u16>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeout_ms: Option<u64>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum WaitForTarget {
+    Url,
+    Port,
+}
+
+impl AutomationContribution {
+    pub fn title(&self) -> Option<&str> {
+        match self {
+            Self::OpenSite { title, .. }
+            | Self::LaunchApp { title, .. }
+            | Self::WaitFor { title, .. } => title.as_deref(),
+        }
+    }
+
+    /// Every user-editable text field that may hold `{{...}}` tokens, labelled for errors.
+    pub fn text_fields_mut(&mut self) -> Vec<(String, &mut String)> {
+        let mut fields: Vec<(String, &mut String)> = Vec::new();
+        match self {
+            Self::OpenSite { title, url, .. } => {
+                if let Some(title) = title {
+                    fields.push(("title".into(), title));
+                }
+                fields.push(("URL".into(), url));
+            }
+            Self::LaunchApp {
+                title,
+                path,
+                args,
+                working_dir,
+                ..
+            } => {
+                if let Some(title) = title {
+                    fields.push(("title".into(), title));
+                }
+                fields.push(("path".into(), path));
+                for (index, arg) in args.iter_mut().enumerate() {
+                    fields.push((format!("argument {}", index + 1), arg));
+                }
+                if let Some(dir) = working_dir {
+                    fields.push(("working folder".into(), dir));
+                }
+            }
+            Self::WaitFor {
+                title, url, host, ..
+            } => {
+                if let Some(title) = title {
+                    fields.push(("title".into(), title));
+                }
+                if let Some(url) = url {
+                    fields.push(("URL".into(), url));
+                }
+                if let Some(host) = host {
+                    fields.push(("host".into(), host));
+                }
+            }
+        }
+        fields
+    }
 }
 
 /// Complete project data returned when opening a project
@@ -247,11 +347,54 @@ mod tests {
                 description: None,
             }],
             token_grammar: Some(TOKEN_GRAMMAR),
+            prepare_automation_ids: vec!["b".into(), "a".into()],
         };
         let json = serde_json::to_string(&project).unwrap();
         assert!(json.contains("\"tokenGrammar\":1"), "{json}");
+        assert!(
+            json.contains("\"prepareAutomationIds\":[\"b\",\"a\"]"),
+            "{json}"
+        );
         let deserialized: Project = serde_json::from_str(&json).unwrap();
         assert_eq!(project, deserialized);
+    }
+
+    #[test]
+    fn empty_prepare_list_is_not_written() {
+        let project: Project = serde_json::from_str(r#"{"name":"Old","description":""}"#).unwrap();
+        assert!(project.prepare_automation_ids.is_empty());
+        assert!(!serde_json::to_string(&project)
+            .unwrap()
+            .contains("prepareAutomationIds"));
+    }
+
+    #[test]
+    fn launch_app_and_wait_for_round_trip_with_minimal_json() {
+        let json = r#"[
+            {"id":"l","kind":"launchApp","path":"C:\\Tools\\app.exe","args":["--flag","two words"],"workingDir":"src","skipIfRunning":true},
+            {"id":"m","kind":"launchApp","path":"app"},
+            {"id":"w","kind":"waitFor","target":"url","url":"http://localhost:5173"},
+            {"id":"p","kind":"waitFor","target":"port","host":"localhost","port":5432,"timeoutMs":5000}
+        ]"#;
+        let contributions: Vec<AutomationContribution> = serde_json::from_str(json).unwrap();
+        assert!(matches!(
+            &contributions[0],
+            AutomationContribution::LaunchApp { args, skip_if_running: true, .. } if args.len() == 2
+        ));
+        let minimal = serde_json::to_string(&contributions[1]).unwrap();
+        assert_eq!(minimal, r#"{"kind":"launchApp","id":"m","path":"app"}"#);
+        assert!(matches!(
+            &contributions[3],
+            AutomationContribution::WaitFor {
+                target: WaitForTarget::Port,
+                port: Some(5432),
+                timeout_ms: Some(5000),
+                ..
+            }
+        ));
+        let again: Vec<AutomationContribution> =
+            serde_json::from_str(&serde_json::to_string(&contributions).unwrap()).unwrap();
+        assert_eq!(again, contributions);
     }
 
     #[test]

@@ -1,68 +1,9 @@
-use std::collections::HashSet;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc,
-};
-use std::time::Duration;
 
 use crate::models::{AutomationContribution, ProjectVariable, Script};
 use crate::snippet_text::{self, Segment};
 use crate::tokens;
-use tauri_plugin_auditaur::IpcTraceContext;
-
-const OPEN_SITE_SETTLE_MS: u64 = 500;
-
-#[derive(Debug, Default)]
-struct AutomationRunSummary {
-    opened: Vec<String>,
-    skipped: Vec<String>,
-    cancelled: bool,
-}
-
-impl AutomationRunSummary {
-    fn message(&self) -> String {
-        if self.cancelled {
-            if self.opened.is_empty() {
-                return "Automation cancelled before accepting any contributions.".into();
-            }
-            let mut message = format!(
-                "Automation cancelled after accepting {} contribution{}",
-                self.opened.len(),
-                if self.opened.len() == 1 { "" } else { "s" }
-            );
-            message.push_str(": ");
-            message.push_str(&self.opened.join(", "));
-            message.push('.');
-            return message;
-        }
-
-        let opened_count = self.opened.len();
-        let skipped_count = self.skipped.len();
-        let mut message = format!(
-            "Opened {} site{}",
-            opened_count,
-            if opened_count == 1 { "" } else { "s" }
-        );
-
-        if !self.opened.is_empty() {
-            message.push_str(": ");
-            message.push_str(&self.opened.join(", "));
-        }
-
-        if skipped_count > 0 {
-            message.push_str(&format!(
-                ". Skipped {} duplicate{}",
-                skipped_count,
-                if skipped_count == 1 { "" } else { "s" }
-            ));
-        }
-
-        message.push('.');
-        message
-    }
-}
 
 fn automation_file(project_path: &str, script_id: &str) -> PathBuf {
     PathBuf::from(project_path)
@@ -70,7 +11,7 @@ fn automation_file(project_path: &str, script_id: &str) -> PathBuf {
         .join(format!("{}.json", script_id))
 }
 
-fn load_automation(project_path: &str, script_id: &str) -> Result<Script, String> {
+pub fn load_automation(project_path: &str, script_id: &str) -> Result<Script, String> {
     let script_file = automation_file(project_path, script_id);
     let content = std::fs::read_to_string(&script_file)
         .map_err(|e| format!("Failed to read automation: {}", e))?;
@@ -78,32 +19,61 @@ fn load_automation(project_path: &str, script_id: &str) -> Result<Script, String
 }
 
 /// Dedupes sites within one run; called on resolved URLs, so a templated and a
-/// literal URL that land on the same page open once.
-fn idempotency_key(contribution: &AutomationContribution) -> String {
+/// literal URL that land on the same page open once. Other actions always run.
+pub fn idempotency_key(contribution: &AutomationContribution) -> Option<String> {
     match contribution {
         AutomationContribution::OpenSite { id, url, .. } => {
             let url = url.trim();
-            if url.is_empty() {
+            Some(if url.is_empty() {
                 id.clone()
             } else {
                 format!("openSite:{url}")
-            }
+            })
         }
+        AutomationContribution::LaunchApp { .. } | AutomationContribution::WaitFor { .. } => None,
     }
 }
 
-fn contribution_label(contribution: &AutomationContribution) -> String {
+pub fn contribution_label(contribution: &AutomationContribution) -> String {
+    if let Some(title) = contribution
+        .title()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        return title.to_string();
+    }
     match contribution {
-        AutomationContribution::OpenSite { title, url, .. } => title
-            .as_ref()
-            .map(|value| value.trim())
-            .filter(|value| !value.is_empty())
-            .unwrap_or_else(|| url.trim())
-            .to_string(),
+        AutomationContribution::OpenSite { url, .. } => url.trim().to_string(),
+        AutomationContribution::LaunchApp { path, .. } => {
+            let name = std::path::Path::new(path.trim())
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_else(|| path.trim().to_string());
+            format!("Launch {name}")
+        }
+        AutomationContribution::WaitFor {
+            target,
+            url,
+            host,
+            port,
+            ..
+        } => match target {
+            crate::models::WaitForTarget::Url => {
+                format!("Wait for {}", url.as_deref().unwrap_or("").trim())
+            }
+            crate::models::WaitForTarget::Port => format!(
+                "Wait for port {}:{}",
+                host.as_deref()
+                    .map(str::trim)
+                    .filter(|h| !h.is_empty())
+                    .unwrap_or("localhost"),
+                port.map(|p| p.to_string()).unwrap_or_default()
+            ),
+        },
     }
 }
 
-fn validate_site_url(url: &str) -> Result<(), String> {
+pub fn validate_site_url(url: &str) -> Result<(), String> {
     let trimmed = url.trim();
     if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
         return Err("Open site contributions require an http:// or https:// URL.".into());
@@ -114,7 +84,7 @@ fn validate_site_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn open_site(url: &str) -> Result<(), String> {
+pub fn open_site(url: &str) -> Result<(), String> {
     validate_site_url(url)?;
     let url = url.trim();
     #[cfg(target_os = "windows")]
@@ -275,40 +245,33 @@ fn split_windows_command_line(command: &str) -> Vec<String> {
     parts
 }
 
-/// Fills in `{{var:...}}`, date, time and random tokens in every Open site URL
-/// and title, then checks each resolved URL, so a missing variable or a value
-/// that isn't an http(s) URL fails the run before any site opens. Values go in
-/// literally; they are never parsed again. Variables load once, and only when
-/// a field uses one.
-fn resolve_script(
+/// Fills in `{{var:...}}`, date, time and random tokens in every action's text
+/// fields (titles, URLs, paths, arguments, folders, hosts), then checks each
+/// resolved Open site URL, so a missing variable or a value that isn't an
+/// http(s) URL fails the run before anything happens. Values go in literally;
+/// they are never parsed again. Variables load once, and only when a field
+/// uses one.
+pub fn resolve_script(
     mut script: Script,
     load_variables: impl FnOnce() -> Result<Vec<ProjectVariable>, String>,
     now: chrono::DateTime<chrono::Local>,
     random: &mut impl FnMut(u32) -> String,
 ) -> Result<Script, String> {
     let mut parsed = Vec::new();
-    for (group_index, group) in script.contribution_groups.iter().enumerate() {
-        for (index, contribution) in group.contributions.iter().enumerate() {
-            let AutomationContribution::OpenSite { title, url, .. } = contribution;
+    for (group_index, group) in script.contribution_groups.iter_mut().enumerate() {
+        for (index, contribution) in group.contributions.iter_mut().enumerate() {
             let place = format!("Step {} action {}", group_index + 1, index + 1);
-            let title = match title {
-                Some(title) => Some(
-                    snippet_text::parse_field(title)
-                        .map_err(|error| format!("{place} title: {error}"))?,
-                ),
-                None => None,
-            };
-            let url =
-                snippet_text::parse_field(url).map_err(|error| format!("{place} URL: {error}"))?;
-            parsed.push((place, title, url));
+            for (field, text) in contribution.text_fields_mut() {
+                let segments = snippet_text::parse_field(text)
+                    .map_err(|error| format!("{place} {field}: {error}"))?;
+                parsed.push((format!("{place} {field}"), segments));
+            }
         }
     }
 
-    let uses_variables = parsed.iter().any(|(_, title, url)| {
-        title
+    let uses_variables = parsed.iter().any(|(_, segments)| {
+        segments
             .iter()
-            .chain(std::iter::once(url))
-            .flatten()
             .any(|segment| matches!(segment, Segment::Var(_)))
     });
     let variables = if uses_variables {
@@ -323,132 +286,23 @@ fn resolve_script(
     };
 
     let mut parsed = parsed.into_iter();
-    for group in &mut script.contribution_groups {
-        for contribution in &mut group.contributions {
-            let (place, title_segments, url_segments) =
-                parsed.next().expect("one parse per contribution");
-            let AutomationContribution::OpenSite { title, url, .. } = contribution;
-            if let Some(segments) = title_segments {
-                *title = Some(
-                    tokens::resolve(&segments, &values, random)
-                        .map_err(|error| format!("{place} title: {error}"))?
-                        .text(),
-                );
+    for (group_index, group) in script.contribution_groups.iter_mut().enumerate() {
+        for (index, contribution) in group.contributions.iter_mut().enumerate() {
+            for (_, text) in contribution.text_fields_mut() {
+                let (place, segments) = parsed.next().expect("one parse per field");
+                *text = tokens::resolve(&segments, &values, random)
+                    .map_err(|error| format!("{place}: {error}"))?
+                    .text();
             }
-            *url = tokens::resolve(&url_segments, &values, random)
-                .map_err(|error| format!("{place} URL: {error}"))?
-                .text();
-            validate_site_url(url).map_err(|error| format!("{place}: {error}"))?;
+            if let AutomationContribution::OpenSite { url, .. } = contribution {
+                validate_site_url(url).map_err(|error| {
+                    format!("Step {} action {}: {error}", group_index + 1, index + 1)
+                })?;
+            }
         }
     }
     Ok(script)
 }
-
-fn execute_contribution(contribution: &AutomationContribution) -> Result<(), String> {
-    match contribution {
-        AutomationContribution::OpenSite { url, .. } => open_site(url),
-    }
-}
-
-fn execute_contribution_groups_with_cancel(
-    script: &Script,
-    cancel_token: Option<Arc<AtomicBool>>,
-) -> Result<AutomationRunSummary, String> {
-    let mut executed = HashSet::new();
-    let mut summary = AutomationRunSummary::default();
-    for group in &script.contribution_groups {
-        for contribution in &group.contributions {
-            if is_cancelled(cancel_token.as_ref()) {
-                summary.cancelled = true;
-                return Ok(summary);
-            }
-            let key = idempotency_key(contribution);
-            let label = contribution_label(contribution);
-            if !executed.insert(key.clone()) {
-                tracing::info!(
-                    group = %group.title,
-                    contribution = %label,
-                    idempotency_key = %key,
-                    "Skipping already executed automation contribution"
-                );
-                summary.skipped.push(label);
-                continue;
-            }
-            tracing::info!(
-                group = %group.title,
-                contribution = %label,
-                idempotency_key = %key,
-                "Executing automation contribution"
-            );
-            execute_contribution(contribution).map_err(|error| format!("{label}: {error}"))?;
-            tracing::info!(
-                group = %group.title,
-                contribution = %label,
-                idempotency_key = %key,
-                "Automation contribution accepted"
-            );
-            summary.opened.push(label);
-            if !sleep_with_cancel(OPEN_SITE_SETTLE_MS, cancel_token.as_ref()) {
-                summary.cancelled = true;
-                return Ok(summary);
-            }
-        }
-    }
-    Ok(summary)
-}
-
-fn is_cancelled(cancel_token: Option<&Arc<AtomicBool>>) -> bool {
-    cancel_token
-        .map(|token| token.load(Ordering::SeqCst))
-        .unwrap_or(false)
-}
-
-fn sleep_with_cancel(duration_ms: u64, cancel_token: Option<&Arc<AtomicBool>>) -> bool {
-    let mut remaining = duration_ms;
-    while remaining > 0 {
-        if is_cancelled(cancel_token) {
-            return false;
-        }
-        let chunk = remaining.min(25);
-        std::thread::sleep(Duration::from_millis(chunk));
-        remaining -= chunk;
-    }
-    !is_cancelled(cancel_token)
-}
-
-#[tauri::command]
-#[tauri_plugin_auditaur::instrument_ipc(err)]
-pub async fn run_automation(
-    project_path: String,
-    script_id: String,
-    auditaur_trace_context: Option<IpcTraceContext>,
-) -> Result<String, String> {
-    run_automation_with_cancel(project_path, script_id, None, auditaur_trace_context).await
-}
-
-pub async fn run_automation_with_cancel(
-    project_path: String,
-    script_id: String,
-    cancel_token: Option<Arc<AtomicBool>>,
-    _auditaur_trace_context: Option<IpcTraceContext>,
-) -> Result<String, String> {
-    let script = load_automation(&project_path, &script_id)?;
-    let script = resolve_script(
-        script,
-        || crate::commands::load_project_variables(std::path::Path::new(&project_path)),
-        chrono::Local::now(),
-        &mut tokens::random_for_delivery(),
-    )?;
-
-    let summary = tauri::async_runtime::spawn_blocking(move || {
-        execute_contribution_groups_with_cancel(&script, cancel_token)
-    })
-    .await
-    .map_err(|error| format!("Automation task failed: {error}"))??;
-
-    Ok(summary.message())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -490,6 +344,7 @@ mod tests {
             .iter()
             .map(|c| match c {
                 AutomationContribution::OpenSite { url, .. } => url.clone(),
+                _ => unreachable!(),
             })
             .collect()
     }
@@ -517,9 +372,10 @@ mod tests {
             urls(&resolved),
             ["https://contoso.example.com/?q={{cursor}}&id=rrr"]
         );
-        let AutomationContribution::OpenSite { title, .. } =
-            &resolved.contribution_groups[0].contributions[0];
-        assert_eq!(title.as_deref(), Some("Open contoso.example.com"));
+        assert_eq!(
+            resolved.contribution_groups[0].contributions[0].title(),
+            Some("Open contoso.example.com")
+        );
     }
 
     #[test]
@@ -576,13 +432,16 @@ mod tests {
             site("https://contoso.example.com/", None),
         ]);
         let resolved = resolve_with(script, vec![variable("host", "contoso.example.com")]).unwrap();
-        let keys: Vec<String> = resolved.contribution_groups[0]
+        let keys: Vec<Option<String>> = resolved.contribution_groups[0]
             .contributions
             .iter()
             .map(idempotency_key)
             .collect();
         assert_eq!(keys[0], keys[1]);
-        assert_eq!(keys[0], "openSite:https://contoso.example.com/");
+        assert_eq!(
+            keys[0].as_deref(),
+            Some("openSite:https://contoso.example.com/")
+        );
     }
 
     #[test]
@@ -630,7 +489,11 @@ mod tests {
 
         assert_eq!(
             keys,
-            vec!["openSite:https://snipsy.dev", "openSite:https://snipsy.dev", "site-3"]
+            vec![
+                Some("openSite:https://snipsy.dev".to_string()),
+                Some("openSite:https://snipsy.dev".to_string()),
+                Some("site-3".to_string())
+            ]
         );
     }
 
@@ -651,31 +514,85 @@ mod tests {
     }
 
     #[test]
-    fn automation_run_summary_lists_opened_and_skipped_sites() {
-        let summary = AutomationRunSummary {
-            opened: vec!["Caldova".into(), "Teams".into()],
-            skipped: vec!["Teams duplicate".into()],
-            cancelled: false,
-        };
+    fn resolves_tokens_in_launch_and_wait_fields() {
+        let script = script_with(vec![
+            AutomationContribution::LaunchApp {
+                id: "l".into(),
+                title: None,
+                path: "{{var:tool}}".into(),
+                args: vec!["--open".into(), "{{var:host}}".into()],
+                working_dir: Some("{{var:dir}}".into()),
+                skip_if_running: false,
+            },
+            AutomationContribution::WaitFor {
+                id: "w".into(),
+                title: None,
+                target: crate::models::WaitForTarget::Url,
+                url: Some("http://{{var:host}}/".into()),
+                host: None,
+                port: None,
+                timeout_ms: None,
+            },
+        ]);
+        let resolved = resolve_with(
+            script,
+            vec![
+                variable("tool", "C:\\Tools\\app.exe"),
+                variable("host", "localhost:5173"),
+                variable("dir", "src"),
+            ],
+        )
+        .unwrap();
+        let contributions = &resolved.contribution_groups[0].contributions;
+        assert!(matches!(
+            &contributions[0],
+            AutomationContribution::LaunchApp { path, args, working_dir: Some(dir), .. }
+                if path == "C:\\Tools\\app.exe" && args[1] == "localhost:5173" && dir == "src"
+        ));
+        assert!(matches!(
+            &contributions[1],
+            AutomationContribution::WaitFor { url: Some(url), .. } if url == "http://localhost:5173/"
+        ));
+    }
 
+    #[test]
+    fn missing_variable_in_an_argument_names_the_argument() {
+        let script = script_with(vec![AutomationContribution::LaunchApp {
+            id: "l".into(),
+            title: None,
+            path: "app".into(),
+            args: vec!["a".into(), "{{var:nope}}".into()],
+            working_dir: None,
+            skip_if_running: false,
+        }]);
         assert_eq!(
-            summary.message(),
-            "Opened 2 sites: Caldova, Teams. Skipped 1 duplicate."
+            resolve_with(script, vec![]).unwrap_err(),
+            "Step 1 action 1 argument 2: Undefined variable: nope. Add it in Setup → Variables."
         );
     }
 
     #[test]
-    fn automation_run_summary_reports_cancellation() {
-        let summary = AutomationRunSummary {
-            opened: vec!["Caldova".into()],
-            skipped: vec![],
-            cancelled: true,
+    fn labels_fall_back_to_what_the_action_does() {
+        let port = AutomationContribution::WaitFor {
+            id: "w".into(),
+            title: None,
+            target: crate::models::WaitForTarget::Port,
+            url: None,
+            host: None,
+            port: Some(5432),
+            timeout_ms: None,
         };
-
-        assert_eq!(
-            summary.message(),
-            "Automation cancelled after accepting 1 contribution: Caldova."
-        );
+        let launch = AutomationContribution::LaunchApp {
+            id: "l".into(),
+            title: Some("  ".into()),
+            path: "tools/code".into(),
+            args: vec![],
+            working_dir: None,
+            skip_if_running: false,
+        };
+        assert_eq!(contribution_label(&port), "Wait for port localhost:5432");
+        assert_eq!(contribution_label(&launch), "Launch code");
+        assert_eq!(idempotency_key(&port), None);
     }
 
     #[cfg(target_os = "windows")]

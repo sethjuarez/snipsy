@@ -232,6 +232,23 @@ pub async fn trigger_stream_deck_button(
         }
         StreamDeckAction::Automation(script) => {
             let cancel_token = Arc::new(AtomicBool::new(false));
+            // Plan, check trust and take the shared run slot before publishing,
+            // so an unreviewed launch or a busy Prepare is reported on the key.
+            let run = crate::automation_runner::BackgroundRun::admit(
+                &app,
+                &project_path,
+                &script.id,
+                crate::automation_runner::RunSource::StreamDeck,
+                cancel_token.clone(),
+            )
+            .inspect_err(|error| {
+                crate::automation_runner::report_refused(
+                    &app,
+                    crate::automation_runner::RunSource::StreamDeck,
+                    &script.title,
+                    error.clone(),
+                );
+            })?;
             let run_id = begin_run(
                 key,
                 ActiveRunKind::Automation,
@@ -241,23 +258,10 @@ pub async fn trigger_stream_deck_button(
             )?;
             let script_id = script.id.clone();
             let title = script.title.clone();
-            tauri::async_runtime::spawn(async move {
+            tauri::async_runtime::spawn_blocking(move || {
                 let _guard = RunClearGuard(run_id);
-                match crate::scripting::run_automation_with_cancel(
-                    project_path,
-                    script_id.clone(),
-                    Some(cancel_token),
-                    None,
-                )
-                .await
-                {
-                    Ok(summary) => {
-                        tracing::info!(snippet = %script_id, title = %title, summary = %summary, "Stream Deck automation finished");
-                    }
-                    Err(error) => {
-                        tracing::error!(error = %error, snippet = %script_id, title = %title, "Stream Deck automation failed");
-                    }
-                }
+                let result = run.run();
+                tracing::info!(snippet = %script_id, title = %title, status = ?result.status, message = %result.message, "Stream Deck automation finished");
             });
 
             Ok(trigger_result(
