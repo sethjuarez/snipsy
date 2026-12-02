@@ -29,4 +29,21 @@ describe("variableUsage", () => {
     expect(automationTokenProblem(script, new Set(["host"]))).toBe("{{cursor}} only works in snippet text.");
     expect(automationTokenProblem(automation("ok", [{ url: "https://{{var:host}}" }]), new Set(["host"]))).toBeNull();
   });
+
+  it("counts variables in launch and wait fields", () => {
+    const script = {
+      id: "tools",
+      title: "tools",
+      contributionGroups: [{
+        id: "g",
+        title: "Step",
+        contributions: [
+          { id: "a", kind: "launchApp", title: "", path: "{{var:app}}", args: ["--file", "{{var:file}}"], workingDir: "{{var:dir}}" },
+          { id: "w", kind: "waitFor", title: "", target: "port", host: "{{var:host}}", port: 80 },
+        ],
+      }],
+    } as Script;
+    expect([...variableUsage([], [script]).keys()].sort()).toEqual(["app", "dir", "file", "host"]);
+    expect(automationTokenProblem(script, new Set(["app", "dir", "host"]))).toMatch(/file/);
+  });
 });
