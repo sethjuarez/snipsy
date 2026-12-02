@@ -100,7 +100,7 @@ describe("ScriptForm steps", () => {
     expect(screen.getByTestId("automation-steps-help").textContent).toMatch(/run in order/);
         expect(screen.getByTestId("no-contributions").textContent).toMatch(/No steps yet/);
         fireEvent.click(screen.getByTestId("add-contribution-group"));    expect(screen.getByTestId("contribution-group-title-0")).toHaveProperty("value", "Step 1");
-    expect(screen.getByTestId("add-open-site-0").textContent).toContain("Add action");
+    expect(screen.getByTestId("add-action-0").textContent).toContain("Add action");
     fireEvent.click(screen.getByTestId("add-contribution-group"));
     expect(screen.getByRole("textbox", { name: "Step 2 name" })).toHaveProperty("value", "Step 2");
   });

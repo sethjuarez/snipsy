@@ -69,6 +69,14 @@ pub struct AppState {
     pub demo: Mutex<DemoState>,
 }
 
+pub fn is_demo_active(state: &AppState) -> bool {
+    state
+        .demo
+        .lock()
+        .map(|demo| demo.active)
+        .unwrap_or_else(|poisoned| poisoned.into_inner().active)
+}
+
 impl Default for AppState {
     fn default() -> Self {
         Self {
@@ -258,14 +266,29 @@ fn hotkey_action(app: &tauri::AppHandle, hk: &SnippetHotkey) -> Option<HotkeyAct
         "automation" => {
             let project_path = hk.project_path.clone().unwrap_or_default();
             let script_id = hk.script_id.clone().unwrap_or_else(|| hk.id.clone());
+            let title = format!("Automation hotkey {}", hk.hotkey);
+            let app = app.clone();
             Some(std::sync::Arc::new(move || {
+                let app = app.clone();
                 let project_path = project_path.clone();
                 let script_id = script_id.clone();
-                tauri::async_runtime::spawn(async move {
-                    if let Err(e) =
-                        crate::scripting::run_automation(project_path, script_id, None).await
-                    {
-                        tracing::error!(error = %e, "Automation hotkey action failed");
+                let title = title.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    use crate::automation_runner::{report_refused, BackgroundRun, RunSource};
+                    match BackgroundRun::admit(
+                        &app,
+                        &project_path,
+                        &script_id,
+                        RunSource::Hotkey,
+                        std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                    ) {
+                        Ok(run) => {
+                            run.run();
+                        }
+                        Err(error) => {
+                            tracing::error!(error = %error, "Automation hotkey action failed");
+                            report_refused(&app, RunSource::Hotkey, &title, error);
+                        }
                     }
                 });
             }))

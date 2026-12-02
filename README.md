@@ -12,7 +12,7 @@ A **Project** is the top-level organizational unit in Snipsy. A project is store
 
 - **Text Snippets** — reusable blocks of text with assigned hotkeys.
 - **Video Snippets** — pre-recorded screen capture clips with assigned hotkeys, playback speeds, and optional transition actions.
-- **Automations** (Advanced mode) — ordered, reusable actions that can prepare a demo or open sites programmatically.
+- **Automations** — ordered, reusable actions that open sites, launch apps and wait for servers. **Prepare** runs a chosen list of them in order before a demo.
 
 A user can have multiple projects (e.g., one per talk or demo). **Export project** (sidebar footer) zips the whole folder, videos included, into a .snipsy.zip; **Import Project** on the welcome screen unzips one into an empty folder and opens it. All snippet hotkeys within a project are global system-level hotkeys that are active whenever the project is in **demo mode**.
 
@@ -76,7 +76,9 @@ When a user activates demo mode for a project, all of that project's hotkeys bec
 
 - A project can contain **automations** — ordered steps (stored as contribution groups) that run repeatable setup actions.
 - A contribution is an extensible action someone can add to an automation. Contributions run in group order, and each contribution is idempotent within a run.
-- The first built-in contribution is `openSite`, which opens an `http://` or `https://` URL in the default browser.
+- Built-in contributions: `openSite` opens an `http://` or `https://` URL in the default browser; `launchApp` starts a program (path, argument list, working folder, optional skip-if-already-running); `waitFor` waits for a URL to return `2xx` or a TCP port to accept connections (30 s default timeout, 1–600 s).
+- Launches need a review before they run: **Run once**, **Trust on this machine** (stored in app data keyed by project and the exact resolved launches, never in the project), or **Cancel**. The Rust backend enforces this; untrusted hotkey and Stream Deck runs refuse with "review required".
+- **Prepare** (title bar, next to **Start**) runs the automations listed in `prepareAutomationIds` in order. It is disabled during a live demo or while another run is active, and **Start** never runs it. Only one automation or Prepare runs at a time across the app, hotkeys and Stream Deck; a run stops at the first failure with partial results and can be cancelled, including during a wait.
 - An Open site URL and title can use `{{var:<name>}}`, `{{date…}}`, `{{time}}`, and `{{random:N}}` (each action has an **Insert token** menu). `{{cursor}}`, `{{clipboard}}`, and `{{image:…}}` only work in snippet text and are flagged in the editor and pre-demo checklist.
 - Before opening anything, a run resolves every token, inserting values as written (a value is never re-parsed), and checks that each resolved URL is still `http://` or `https://`. An undefined variable or a non-web URL fails the run with the step and action that caused it, and nothing opens.
 - When an automation is executed, Snipsy:
@@ -208,7 +210,7 @@ All configuration is stored as **JSON files**, making projects human-readable, v
   - **Bulk import:** in the clip editor, click **Paste list** in Moments or press Ctrl+V outside a text field. Paste either **timecodes** (video-file times, e.g. `0:29 Setup`, `1:03:07`, `00:01:03:15` frames) or **section lengths** (e.g. `29 seconds`, `1 min 3 sec`, `1m3s`, `PT1M3S`), one per line or comma-separated. Section lengths are added up from the clip start, with a moment between each section; the last section runs to the clip end. The type is detected (unit words or a non-increasing list mean section lengths) and can be switched. Bullets, numbering, labels and ranges (`0:00-0:29 Intro`) are understood; unreadable or out-of-clip lines are flagged and skipped. Applying replaces all existing moments; until you save, leaving the editor with **Discard changes** restores them.
 - `transitionActions` (optional): Array of automation actions to execute during/at the end of playback for seamless transitions.
 
-### Automation Schema (Advanced Mode)
+### Automation Schema
 
 ```json
 {
@@ -235,9 +237,13 @@ All configuration is stored as **JSON files**, making projects human-readable, v
 
 Supported contribution kinds:
 
-- `openSite` — Open an `http://` or `https://` URL in the default browser.
+- `openSite` — Open an `http://` or `https://` URL in the default browser. Fields: `url`.
+- `launchApp` — Start a program. Fields: `path`, `args` (array, optional), `workingDir` (optional, defaults to the project folder), `skipIfRunning` (optional).
+- `waitFor` — Wait for `target: "url"` (`url`, `2xx` response) or `target: "port"` (`host` default `localhost`, `port`). Optional `timeoutMs` (default 30000).
 
-Open-site contributions are idempotent by URL within one automation run. If the same normalized URL appears in multiple groups, Snipsy opens it once and skips later duplicates.
+The project's `prepareAutomationIds` (optional, in `project.json`) is the ordered list of automations **Prepare** runs.
+
+Open-site contributions are idempotent by URL within one run (an automation or a whole Prepare). If the same normalized URL appears in multiple groups, Snipsy opens it once and skips later duplicates. Snipsy doesn't track open tabs, so running again opens them again.
 
 ## Architecture
 
