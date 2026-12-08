@@ -160,8 +160,6 @@ interface ContributionRowProps {
 }
 
 const inputStyle = { backgroundColor: "var(--color-surface)", border: "1px solid var(--color-border)", color: "var(--color-text)" };
-// The closed select is a transparent accent link; give the native popup themed colors so it doesn't fall back to white.
-const ADD_ACTION_OPTION_STYLE = { backgroundColor: "var(--color-surface)", color: "var(--color-text)" };
 
 function SortableContributionRow({ contribution, groupIndex, contributionIndex, isLast, dragKind, controlRef, onChange, projectVariables, onMove, onInsertBelow, onRemove }: ContributionRowProps) {
   const fieldRefs = useRef(new Map<TextFieldKey, HTMLInputElement | HTMLTextAreaElement>());
@@ -541,9 +539,9 @@ function SortableGroup({ group, groupIndex, groupCount, dragKind, controlRef, on
           aria-label={`Add an action to ${stepName}`}
           data-testid={`add-action-${groupIndex}`}
         >
-          <option value="" style={ADD_ACTION_OPTION_STYLE}>+ Add action</option>
+          <option value="">+ Add action</option>
           {(Object.keys(CONTRIBUTION_KIND_LABELS) as AutomationContributionKind[]).map((kind) => (
-            <option key={kind} value={kind} style={ADD_ACTION_OPTION_STYLE}>{CONTRIBUTION_KIND_LABELS[kind]}</option>
+            <option key={kind} value={kind}>{CONTRIBUTION_KIND_LABELS[kind]}</option>
           ))}
         </select>
         <button type="button" onClick={onRemove} className="text-base" style={{ color: "var(--color-danger)" }} data-testid={`remove-contribution-group-${groupIndex}`}>

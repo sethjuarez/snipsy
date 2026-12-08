@@ -37,6 +37,9 @@
 
 /* ── Light theme (default) ──────────────────────────────────── */
 :root {
+  /* Native controls (select popups, scrollbars, date pickers) follow the theme */
+  color-scheme: light;
+
   /* Colors */
   --color-surface: #ffffff;
   --color-surface-alt: #f8f9fa;
@@ -91,6 +94,7 @@
 
 /* ── Dark theme ─────────────────────────────────────────────── */
 .dark {
+  color-scheme: dark;
   --color-surface: #1e1e1e;
   --color-surface-alt: #252526;
   --color-surface-inset: #2d2d30;
@@ -197,6 +201,14 @@ button:disabled,
 [aria-disabled="true"] {
   cursor: not-allowed;
   opacity: 0.7;
+}
+
+/* ── Native select popups ───────────────────────────────────── */
+/* WebView2 paints option lists white unless options are themed explicitly. */
+select option,
+select optgroup {
+  background-color: var(--color-surface);
+  color: var(--color-text);
 }
 
 /* ── Focus ring utility ─────────────────────────────────────── */
