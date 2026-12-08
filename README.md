@@ -75,7 +75,7 @@ When a user activates demo mode for a project, all of that project's hotkeys bec
 ### Automations
 
 - A project can contain **automations** — ordered steps (stored as contribution groups) that run repeatable setup actions.
-- A contribution is an extensible action someone can add to an automation. Contributions run in group order, and each contribution is idempotent within a run.
+- A contribution is an extensible action someone can add to an automation. Contributions run in group order. Within a run, an Open site URL opens once; other actions run every time they appear (a launch can opt into skip-if-already-running).
 - Built-in contributions: `openSite` opens an `http://` or `https://` URL in the default browser; `launchApp` starts a program (path, argument list, working folder, optional skip-if-already-running); `waitFor` waits for a URL to return `2xx` or a TCP port to accept connections (30 s default timeout, 1–600 s).
 - Launches need a review before they run: **Run once**, **Trust on this machine** (stored in app data keyed by project and the exact resolved launches, never in the project), or **Cancel**. The Rust backend enforces this; untrusted hotkey and Stream Deck runs refuse with "review required".
 - Only one automation runs at a time across the app, hotkeys and Stream Deck; a run stops at the first failure with partial results and can be cancelled, including during a wait.

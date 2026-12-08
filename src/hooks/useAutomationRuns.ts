@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getBackend } from "../services";
-import type { ReviewRequest, RunProgress, RunResult, Script } from "../types";
+import type { ActiveRunStatus, ReviewRequest, RunProgress, RunResult, Script } from "../types";
 import { runResultToast } from "../utils/automationRuns";
 
 export interface ActiveRun {
@@ -22,6 +22,8 @@ export function useAutomationRuns({ projectPath, automations, showToast, onAutom
   const backend = getBackend();
   const [appRun, setAppRun] = useState<ActiveRun | null>(null);
   const [liveProgress, setLiveProgress] = useState<RunProgress | null>(null);
+  // A run already going when the app mounted (e.g. after a reload), until its first event.
+  const [existingRun, setExistingRun] = useState<ActiveRunStatus | null>(null);
   const [review, setReview] = useState<{ request: ReviewRequest; scriptId?: string } | null>(null);
   const appRunIds = useRef(new Set<string>());
 
@@ -29,9 +31,17 @@ export function useAutomationRuns({ projectPath, automations, showToast, onAutom
     let disposed = false;
     const unlisteners: (() => void)[] = [];
     const keep = (unlisten: () => void) => (disposed ? unlisten() : unlisteners.push(unlisten));
-    void backend.onAutomationProgress((progress) => setLiveProgress(progress)).then(keep).catch(() => {});
-    void backend.onAutomationFinished((result) => {
+    const finishedRunIds = new Set<string>();
+    let sawProgress = false;
+    const progressReady = backend.onAutomationProgress((progress) => {
+      sawProgress = true;
+      setExistingRun(null);
+      setLiveProgress(progress);
+    }).then(keep);
+    const finishedReady = backend.onAutomationFinished((result) => {
+      if (result.runId) finishedRunIds.add(result.runId);
       setLiveProgress((current) => (current && current.runId === result.runId ? null : current));
+      setExistingRun((current) => (current && current.runId === result.runId ? null : current));
       // App runs report through their own call; only surface hotkey and Stream Deck outcomes here.
       if (result.source === "app" || (result.runId && appRunIds.current.has(result.runId))) return;
       const toast = runResultToast(result);
@@ -39,7 +49,14 @@ export function useAutomationRuns({ projectPath, automations, showToast, onAutom
         ? `${result.message} Run it once from Snipsy to review the programs it launches.`
         : toast.detail;
       showToast(toast.title, detail, toast.tone);
-    }).then(keep).catch(() => {});
+    }).then(keep);
+    // Subscribe first so a run that ends while we ask isn't shown forever.
+    void Promise.all([progressReady, finishedReady])
+      .then(() => backend.getAutomationRunStatus())
+      .then((status) => {
+        if (!disposed && status && !sawProgress && !finishedRunIds.has(status.runId)) setExistingRun(status);
+      })
+      .catch(() => {});
     return () => {
       disposed = true;
       unlisteners.forEach((unlisten) => unlisten());
@@ -100,7 +117,9 @@ export function useAutomationRuns({ projectPath, automations, showToast, onAutom
     ? { ...appRun, progress: liveProgress ?? undefined }
     : liveProgress
       ? { title: liveProgress.title, progress: liveProgress }
-      : null;
+      : existingRun
+        ? { title: existingRun.title }
+        : null;
 
   return {
     activeRun,

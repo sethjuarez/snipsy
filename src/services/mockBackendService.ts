@@ -2,7 +2,7 @@ import type { BackendService, DemoModeOptions, HotkeyIssue, SnippetHotkey } from
 import { normalizeHotkey } from "../utils/hotkeys";
 import { clampRestoreDelay } from "../utils/settings";
 import { projectVariableProblems } from "../utils/snippetText";
-import type { AppSettings, ArchiveSummary, Project, ProjectData, ProjectVariable, ProjectImage, RunProgress, RunResult, RunStepResult, Script, StreamDeckButton, TextSnippet, VideoSnippet } from "../types";
+import type { AppSettings, ArchiveSummary, Project, ProjectData, ProjectVariable, ProjectImage, ActiveRunStatus, RunProgress, RunResult, RunStepResult, Script, StreamDeckButton, TextSnippet, VideoSnippet } from "../types";
 import { streamDeckIconToDataUrl } from "../utils/streamDeckIcons";
 
 const UNSUPPORTED_IMAGE = "Only PNG and JPEG images are supported.";
@@ -497,6 +497,10 @@ export class MockBackendService implements BackendService {
 
   async cancelAutomationRun(): Promise<boolean> {
     return false;
+  }
+
+  async getAutomationRunStatus(): Promise<ActiveRunStatus | null> {
+    return null;
   }
 
   async onAutomationProgress(handler: (progress: RunProgress) => void): Promise<() => void> {

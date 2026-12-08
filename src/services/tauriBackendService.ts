@@ -1,6 +1,6 @@
 import { auditaurInvoke as invoke, auditaurListen, untracedInvoke } from "./auditaur";
 import type { BackendService, DemoModeOptions, HotkeyIssue, SnippetHotkey } from "./backendService";
-import type { AppSettings, ArchiveSummary, Project, ProjectData, ProjectVariable, MonitorInfo, ProjectImage, RunProgress, RunResult, StreamDeckButton, TextSnippet, VideoSnippet } from "../types";
+import type { AppSettings, ArchiveSummary, Project, ProjectData, ProjectVariable, MonitorInfo, ProjectImage, ActiveRunStatus, RunProgress, RunResult, StreamDeckButton, TextSnippet, VideoSnippet } from "../types";
 
 export class TauriBackendService implements BackendService {
   async createProject(
@@ -212,6 +212,10 @@ export class TauriBackendService implements BackendService {
 
   async cancelAutomationRun(): Promise<boolean> {
     return invoke("cancel_automation_run");
+  }
+
+  async getAutomationRunStatus(): Promise<ActiveRunStatus | null> {
+    return invoke("get_automation_run_status");
   }
 
   async onAutomationProgress(handler: (progress: RunProgress) => void): Promise<() => void> {

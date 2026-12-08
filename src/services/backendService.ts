@@ -8,6 +8,7 @@ import type {
   MonitorInfo,
   PauseStop,
   ProjectImage,
+  ActiveRunStatus,
   RunProgress,
   RunResult,
   Script,
@@ -139,6 +140,8 @@ export interface BackendService {
   dismissAutomationReview(reviewId: string): Promise<void>;
   /** Ask the running automation to stop; false when nothing runs. */
   cancelAutomationRun(): Promise<boolean>;
+  /** The automation running right now, from any entry point, or null. */
+  getAutomationRunStatus(): Promise<ActiveRunStatus | null>;
   /** Step updates for any run, including hotkey and Stream Deck runs. Returns an unsubscribe. */
   onAutomationProgress(handler: (progress: RunProgress) => void): Promise<() => void>;
   onAutomationFinished(handler: (result: RunResult) => void): Promise<() => void>;

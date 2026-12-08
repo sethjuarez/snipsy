@@ -562,7 +562,13 @@ function App() {
   if (!projectName) {
     return (
       <div className="flex flex-col h-screen" style={{ backgroundColor: "var(--color-surface)" }}>
-        <TitleBar projectName={null} demoMode={false} onToggleDemo={() => {}} onOpenSettings={openSettings} />
+        <TitleBar
+          projectName={null}
+          demoMode={false}
+          onToggleDemo={() => {}}
+          onOpenSettings={openSettings}
+          activeRun={activeRunLabel ? { label: activeRunLabel, onCancel: runs.cancelRun } : null}
+        />
         <div className="flex-1 flex items-center justify-center">
           <Welcome />
         </div>

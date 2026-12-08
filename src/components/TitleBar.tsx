@@ -142,7 +142,7 @@ function TitleBar({ projectName, demoMode, onToggleDemo, onOpenSettings, activeR
       <div className="flex items-center shrink-0" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
         <div className="flex items-center gap-1 px-1">
           {projectName && !demoMode && <KeepAwakeToggle testId="titlebar-keep-awake" />}
-          {projectName && activeRun && (
+          {activeRun && (
             <span className="inline-flex items-center gap-1 px-2 truncate" style={{ maxWidth: 280, color: "var(--color-text-secondary)", fontSize: "var(--font-size-sm)" }} role="status" data-testid="automation-run-status">
               <Loader2 size={12} className="animate-spin shrink-0" aria-hidden="true" />
               <span className="truncate">{activeRun.label}</span>

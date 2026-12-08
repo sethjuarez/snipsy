@@ -243,6 +243,12 @@ export interface RunResult {
   review?: ReviewRequest;
 }
 
+export interface ActiveRunStatus {
+  runId: string;
+  title: string;
+  source: RunSource;
+}
+
 export interface RunProgress {
   runId: string;
   title: string;
