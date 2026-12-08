@@ -190,6 +190,19 @@ pub fn image_keys(segments: &[Segment]) -> Vec<&str> {
     keys
 }
 
+pub const IMAGE_AFTER_CURSOR: &str = "{{cursor}} must come after every image.";
+
+/// Images are pasted as they are reached, so none may follow the cursor.
+pub fn check_image_order(segments: &[Segment]) -> Result<(), String> {
+    let cursor = segments.iter().position(|s| matches!(s, Segment::Cursor));
+    match cursor {
+        Some(at) if segments[at..].iter().any(|s| matches!(s, Segment::Image(_))) => {
+            Err(IMAGE_AFTER_CURSOR.into())
+        }
+        _ => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

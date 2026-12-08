@@ -79,7 +79,7 @@ Snippet text may contain these tokens:
 
 Snippet delivery options:
 - `--delivery fast-type` (the default, types character by character) or `--delivery paste`.
-- `--type-delay <ms>`, `--typo-chance <0..1>` and `--type-variation <ms>` make typing look human.
+- `--type-delay <ms>` (milliseconds between keystrokes), `--typo-chance <0-20>` (percent per character) and `--type-variation <0-100>` (percent of the delay) make typing look human. All are whole numbers.
 - `--shift-enter` types new lines as Shift+Enter, for chat boxes.
 
 ## Actions

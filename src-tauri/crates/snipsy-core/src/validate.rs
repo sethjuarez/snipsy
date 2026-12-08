@@ -211,12 +211,7 @@ fn check_project(ctx: &mut Ctx, file: &RawFile) -> Option<Project> {
             return None;
         }
     };
-    for (index, problem) in rules::variable_problems(&project.variables).into_iter().enumerate() {
-        let name = project
-            .variables
-            .get(index)
-            .map(|v| v.name.clone())
-            .unwrap_or_default();
+    for (name, problem) in rules::variable_problems(&project.variables) {
         ctx.error("invalid-variable", PROJECT_FILE, &name, "variables", format!("{PROJECT_FILE} variables"), problem);
     }
     // Duplicates keep the first value, as `{{var:...}}` lookup does.
@@ -289,6 +284,9 @@ fn check_text_snippets(ctx: &mut Ctx, snippets: &[TextSnippet]) {
             Err(message) => ctx.error("invalid-token", file, id, "text", format!("{path} text"), message),
             Ok(segments) => {
                 check_undefined_variables(ctx, &segments, file, id, "text", &format!("{path} text"));
+                if let Err(message) = snippet_text::check_image_order(&segments) {
+                    ctx.error("image-after-cursor", file, id, "text", format!("{path} text"), message);
+                }
                 let keys = snippet_text::image_keys(&segments);
                 for key in &keys {
                     if !ctx.has_image(key) {
@@ -511,6 +509,10 @@ fn warn_if_missing(ctx: &mut Ctx, file: &str, action_id: &str, place: &str, fiel
     if !folder && !value.contains(['/', '\\']) {
         return;
     }
+    // Never probe network paths (UNC): looking one up reaches the network.
+    if value.starts_with("\\\\") || value.starts_with("//") {
+        return;
+    }
     let path = Path::new(value);
     let path = if path.is_absolute() { path.to_path_buf() } else { ctx.dir.join(path) };
     let exists = if folder { path.is_dir() } else { path.exists() };
@@ -610,6 +612,42 @@ mod tests {
         raw["raw"] = true.into();
         let (_tmp, report) = project_with(json!([raw]), json!({"name": "x", "description": ""}), &[]);
         assert!(report.is_valid(), "{report:?}");
+    }
+
+    #[test]
+    fn images_after_the_cursor_are_an_error() {
+        let (_tmp, report) = project_with(
+            json!([snippet("late", "{{cursor}}{{image:logo.png}}"), snippet("ok", "{{image:logo.png}}x{{cursor}}")]),
+            json!({"name": "x", "description": ""}),
+            &[],
+        );
+        let late: Vec<_> = report.errors.iter().filter(|i| i.code == "image-after-cursor").collect();
+        assert_eq!(late.len(), 1, "{report:?}");
+        assert!(late[0].key.contains("|late|"));
+    }
+
+    #[test]
+    fn variable_errors_are_keyed_to_the_bad_variable() {
+        let (_tmp, report) = project_with(
+            json!([]),
+            json!({"name": "x", "description": "", "variables": [{"name": "good", "value": ""}, {"name": "Bad", "value": ""}]}),
+            &[],
+        );
+        let keys: Vec<_> = report.errors.iter().map(|i| i.key.as_str()).collect();
+        assert_eq!(keys, ["invalid-variable|project.json|Bad|variables"]);
+    }
+
+    #[test]
+    fn network_launch_paths_are_never_probed() {
+        let automation = json!({
+            "id": "net", "title": "Net", "description": "",
+            "contributionGroups": [{"id": "g", "title": "Step 1", "contributions": [
+                {"kind": "launchApp", "id": "a1", "path": "\\\\snipsy-unreachable.invalid\\share\\tool.exe", "workingDir": "//snipsy-unreachable.invalid/share"}
+            ]}]
+        });
+        let (_tmp, report) = project_with(json!([]), json!({"name": "x", "description": ""}), &[("net", automation)]);
+        assert!(report.is_valid(), "{report:?}");
+        assert!(report.warnings.is_empty(), "UNC paths must not be looked up: {report:?}");
     }
 
     #[test]

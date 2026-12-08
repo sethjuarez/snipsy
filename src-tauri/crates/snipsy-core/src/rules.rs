@@ -66,23 +66,26 @@ pub fn check_new_id(id: &str) -> Result<(), String> {
 
 pub fn validate_variables(variables: &[ProjectVariable]) -> Result<(), String> {
     match variable_problems(variables).into_iter().next() {
-        Some(problem) => Err(problem),
+        Some((_, problem)) => Err(problem),
         None => Ok(()),
     }
 }
 
-/// Every problem with a variable list, in order.
-pub fn variable_problems(variables: &[ProjectVariable]) -> Vec<String> {
+/// Every problem with a variable list, in order, with the name it is about.
+pub fn variable_problems(variables: &[ProjectVariable]) -> Vec<(String, String)> {
     let mut problems = Vec::new();
     let mut seen = HashSet::new();
     for variable in variables {
         if !crate::snippet_text::is_variable_name(&variable.name) {
-            problems.push(format!(
-                "Invalid variable name \"{}\": use a-z, 0-9, - and _, starting with a letter or digit.",
-                variable.name
+            problems.push((
+                variable.name.clone(),
+                format!(
+                    "Invalid variable name \"{}\": use a-z, 0-9, - and _, starting with a letter or digit.",
+                    variable.name
+                ),
             ));
         } else if !seen.insert(variable.name.as_str()) {
-            problems.push(format!("Variable \"{}\" is defined twice.", variable.name));
+            problems.push((variable.name.clone(), format!("Variable \"{}\" is defined twice.", variable.name)));
         }
     }
     problems
@@ -286,7 +289,9 @@ mod tests {
         };
         let problems = variable_problems(&[var("ok"), var("Bad"), var("ok")]);
         assert_eq!(problems.len(), 2);
-        assert!(problems[0].contains("Invalid variable name"));
-        assert!(problems[1].contains("defined twice"));
+        assert_eq!(problems[0].0, "Bad");
+        assert!(problems[0].1.contains("Invalid variable name"));
+        assert_eq!(problems[1].0, "ok");
+        assert!(problems[1].1.contains("defined twice"));
     }
 }

@@ -327,31 +327,63 @@ impl ProjectLock {
 }
 
 /// Creates a new, empty project the same way the app's New Project does.
+/// Holds the project lock, never overwrites existing snippet files, writes
+/// `project.json` last, and removes what it created if any step fails, so a
+/// failed create can simply be retried.
 pub fn create_project(dir: &Path, name: &str, description: &str) -> Result<ProjectData, StoreError> {
+    let io = |what: &str, e: std::io::Error| StoreError::Io(format!("Failed to {what}: {e}"));
+    let dir_existed = dir.exists();
+    fs::create_dir_all(dir).map_err(|e| io("create directory", e))?;
+    let _lock = ProjectLock::acquire(dir)?;
     if dir.join(PROJECT_FILE).exists() {
         return Err(StoreError::AlreadyAProject(
             "This folder already has a Snipsy project. Use Open Project instead.".into(),
         ));
     }
-    let io = |what: &str, e: std::io::Error| StoreError::Io(format!("Failed to {what}: {e}"));
-    fs::create_dir_all(dir).map_err(|e| io("create directory", e))?;
     let project = Project {
         name: name.into(),
         description: description.into(),
         token_grammar: Some(TOKEN_GRAMMAR),
         ..Project::default()
     };
-    let to_json = |value: Value| serde_json::to_string_pretty(&value).expect("JSON value");
-    write_atomic(
-        &dir.join(PROJECT_FILE),
-        to_json(serde_json::to_value(&project).expect("project")).as_bytes(),
-    )
-    .map_err(|e| io("write project.json", e))?;
-    for name in [TEXT_SNIPPETS_FILE, VIDEO_SNIPPETS_FILE] {
-        write_atomic(&dir.join(name), b"[]").map_err(|e| io(&format!("write {name}"), e))?;
+
+    let mut created_files: Vec<PathBuf> = Vec::new();
+    let mut created_dirs: Vec<PathBuf> = Vec::new();
+    let result = (|| -> Result<(), StoreError> {
+        for name in [TEXT_SNIPPETS_FILE, VIDEO_SNIPPETS_FILE] {
+            let path = dir.join(name);
+            if path.exists() {
+                continue;
+            }
+            write_atomic(&path, b"[]").map_err(|e| io(&format!("write {name}"), e))?;
+            created_files.push(path);
+        }
+        for sub in ["videos", AUTOMATIONS_DIR] {
+            let path = dir.join(sub);
+            if path.is_dir() {
+                continue;
+            }
+            fs::create_dir(&path).map_err(|e| io(&format!("create {sub} folder"), e))?;
+            created_dirs.push(path);
+        }
+        let json = serde_json::to_string_pretty(&serde_json::to_value(&project).expect("project"))
+            .expect("JSON value");
+        write_atomic(&dir.join(PROJECT_FILE), json.as_bytes())
+            .map_err(|e| io("write project.json", e))
+    })();
+
+    if let Err(error) = result {
+        for path in &created_files {
+            let _ = fs::remove_file(path);
+        }
+        for path in created_dirs.iter().rev() {
+            let _ = fs::remove_dir(path);
+        }
+        if !dir_existed {
+            let _ = fs::remove_dir(dir);
+        }
+        return Err(error);
     }
-    fs::create_dir_all(dir.join("videos")).map_err(|e| io("create videos dir", e))?;
-    fs::create_dir_all(dir.join(AUTOMATIONS_DIR)).map_err(|e| io("create automations dir", e))?;
     Ok(ProjectData {
         project,
         text_snippets: Vec::new(),
@@ -419,6 +451,39 @@ mod tests {
             create_project(&dir, "Again", ""),
             Err(StoreError::AlreadyAProject(_))
         ));
+    }
+
+    #[test]
+    fn create_waits_for_the_lock_and_rolls_back_a_failed_create() {
+        let tmp = TempDir::new().unwrap();
+        let dir = tmp.path().join("demo");
+        fs::create_dir(&dir).unwrap();
+        {
+            let _held = ProjectLock::acquire(&dir).unwrap();
+            assert!(matches!(create_project(&dir, "Demo", ""), Err(StoreError::Busy(_))));
+        }
+        assert!(!dir.join(PROJECT_FILE).exists());
+
+        // A folder where a file should go makes the create fail part way.
+        fs::create_dir(dir.join("videos")).unwrap();
+        fs::write(dir.join("automations"), "not a folder").unwrap();
+        assert!(matches!(create_project(&dir, "Demo", ""), Err(StoreError::Io(_))));
+        assert!(!dir.join(PROJECT_FILE).exists());
+        assert!(!dir.join(TEXT_SNIPPETS_FILE).exists());
+        assert!(dir.join("videos").is_dir(), "pre-existing folders are kept");
+
+        fs::remove_file(dir.join("automations")).unwrap();
+        create_project(&dir, "Demo", "").unwrap();
+        assert!(dir.join(PROJECT_FILE).exists());
+    }
+
+    #[test]
+    fn create_keeps_existing_snippet_files() {
+        let tmp = TempDir::new().unwrap();
+        let existing = r#"[{"id":"keep","title":"Keep","text":"hi"}]"#;
+        fs::write(tmp.path().join(TEXT_SNIPPETS_FILE), existing).unwrap();
+        create_project(tmp.path(), "Demo", "").unwrap();
+        assert_eq!(fs::read_to_string(tmp.path().join(TEXT_SNIPPETS_FILE)).unwrap(), existing);
     }
 
     #[test]

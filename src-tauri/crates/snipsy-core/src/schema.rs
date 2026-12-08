@@ -52,6 +52,7 @@ mod tests {
             assert!(text.contains(&format!("\"{field}\"")), "{field} missing from schema");
         }
         assert!(!text.contains("working_dir"));
+        assert!(!text.contains("prepareAutomationIds"), "Prepare is not part of the CLI surface");
         assert!(schema("nope").is_none());
     }
 }
