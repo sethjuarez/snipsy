@@ -95,10 +95,12 @@ When a user activates demo mode for a project, all of that project's hotkeys bec
   - **macOS:** it's inside the app bundle. Put it on your `PATH` with `sudo ln -sf /Applications/Snipsy.app/Contents/MacOS/snipsy-cli /usr/local/bin/snipsy-cli`.
   - **Linux:** the `.deb` installs `/usr/bin/snipsy-cli`. The AppImage keeps it inside the image.
   - **From source (development):** `cargo install --path src-tauri/crates/snipsy-cli`. `npm run prepare:cli` builds the release sidecar that `tauri build` bundles (it runs automatically from `beforeBuildCommand`).
-- It covers the project, text snippets, variables, automations (steps and `openSite`, `launchApp`, `waitFor` actions), hotkeys, validation, and `schema` (JSON Schema generated from the Rust types).
+- It covers the project, text snippets, variables, images, automations (steps and `openSite`, `launchApp`, `waitFor` actions), hotkeys, validation, and `schema` (JSON Schema generated from the Rust types).
+- **Project spec:** one JSON file describes a whole project. `apply <spec>` creates or updates the project to match it (`--dry-run` shows the plan; `--prune` removes items the spec doesn't list; applying twice changes nothing; an invalid result writes nothing). `export` writes the project back as a spec that rebuilds it exactly.
+- `snippet preview <id>` prints the text as the app would type it. `project check --live` also checks that `launchApp` programs exist and `waitFor` targets answer, without launching anything.
 - `--json` prints one `{"ok":…}` object. Exit codes: `0` ok, `2` usage, `3` invalid, `4` runtime error.
 - Edits go through `snipsy-core`, the library shared with the app. It locks, validates (refusing edits that add errors), keeps unknown fields, and writes atomically.
-- It never runs anything and never touches the trust store, so CLI-authored launches still get the app's launch review. The app doesn't watch files: reopen the project to see CLI edits.
+- It never runs automations and never touches the trust store, so CLI-authored launches still get the app's launch review. The app doesn't watch files: `snipsy-cli open` makes the running app open or reload the project (passed as `--open-project <dir>` through the single-instance handoff), or starts Snipsy with it.
 - The agent skill `skills/snipsy-authoring/SKILL.md` teaches the workflow; `snipsy-cli skill` prints it from the installed binary. See also `docs/src/content/docs/features/cli.mdx`.
 
 ### Variables View
