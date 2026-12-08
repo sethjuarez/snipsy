@@ -88,6 +88,15 @@ When a user activates demo mode for a project, all of that project's hotkeys bec
 - The editor reorders steps and actions with move buttons, insert-below, and drag and drop (pointer or keyboard), including moving actions between steps. Order in the editor is execution order.
 - Automations are stored as human-editable JSON files within the project folder.
 
+### Command line (`snipsy-cli`)
+
+- `snipsy-cli` (in `src-tauri/crates/snipsy-cli`) creates and edits projects without the app, for scripts and AI agents. Install it with `cargo install --path src-tauri/crates/snipsy-cli`.
+- It covers the project, text snippets, variables, automations (steps and `openSite`, `launchApp`, `waitFor` actions), hotkeys, validation, and `schema` (JSON Schema generated from the Rust types).
+- `--json` prints one `{"ok":…}` object. Exit codes: `0` ok, `2` usage, `3` invalid, `4` runtime error.
+- Edits go through `snipsy-core`, the library shared with the app. It locks, validates (refusing edits that add errors), keeps unknown fields, and writes atomically.
+- It never runs anything and never touches the trust store, so CLI-authored launches still get the app's launch review. The app doesn't watch files: reopen the project to see CLI edits.
+- The agent skill `skills/snipsy-authoring/SKILL.md` teaches the workflow. See also `docs/src/content/docs/features/cli.mdx`.
+
 ### Variables View
 
 - **Setup → Variables** in the sidebar is the one place to edit project variables. The table shows each variable's name, value, description, and how many snippets and automations use it (hover for the list). Raw (**Type literally**) snippets don't count.
