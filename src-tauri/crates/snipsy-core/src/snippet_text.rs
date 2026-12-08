@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::images::is_image_key;
+use crate::rules::is_image_key;
 
 const CLOSE: &str = "}}";
 
@@ -204,7 +204,7 @@ mod tests {
     #[test]
     fn parses_the_shared_fixture() {
         let cases: Vec<Case> =
-            serde_json::from_str(include_str!("../../tests/fixtures/snippet-tokens.json")).unwrap();
+            serde_json::from_str(include_str!("../../../../tests/fixtures/snippet-tokens.json")).unwrap();
         assert!(cases.len() > 40);
         for case in cases {
             match (parse(&case.text), case.segments, case.error) {
@@ -222,7 +222,7 @@ mod tests {
     #[test]
     fn parses_the_shared_field_fixture() {
         let cases: Vec<Case> =
-            serde_json::from_str(include_str!("../../tests/fixtures/field-tokens.json")).unwrap();
+            serde_json::from_str(include_str!("../../../../tests/fixtures/field-tokens.json")).unwrap();
         assert!(cases.len() > 8);
         for case in cases {
             match (parse_field(&case.text), case.segments, case.error) {

@@ -1,0 +1,13 @@
+[
+  { "hotkey": "CmdOrControl+Shift+1", "valid": true },
+  { "hotkey": "Ctrl+Shift+F5", "valid": true },
+  { "hotkey": "Alt+A", "valid": true },
+  { "hotkey": "shift+control+1", "valid": true },
+  { "hotkey": "Option+Space", "valid": true },
+  { "hotkey": "Super+Digit9", "valid": true },
+  { "hotkey": "Ctrl+Shift", "valid": false },
+  { "hotkey": "A", "valid": false },
+  { "hotkey": "Ctrl+A+B", "valid": false },
+  { "hotkey": "Shift", "valid": false },
+  { "hotkey": "", "valid": false }
+]

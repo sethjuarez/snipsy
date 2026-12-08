@@ -1,10 +1,11 @@
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Token grammar version this build understands. A project saved by a newer
 /// Snipsy may use tokens this build would type literally.
 pub const TOKEN_GRAMMAR: u32 = 1;
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, JsonSchema, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Project {
     pub name: String,
@@ -16,7 +17,7 @@ pub struct Project {
     pub token_grammar: Option<u32>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, JsonSchema, Serialize, Deserialize, PartialEq)]
 pub struct ProjectVariable {
     pub name: String,
     pub value: String,
@@ -24,7 +25,7 @@ pub struct ProjectVariable {
     pub description: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, JsonSchema, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct TextSnippet {
     pub id: String,
@@ -51,7 +52,7 @@ pub struct TextSnippet {
     pub stream_deck_icon: Option<StreamDeckIcon>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, JsonSchema, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum StreamDeckIcon {
     Preset {
@@ -81,14 +82,14 @@ pub enum StreamDeckIcon {
     },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, JsonSchema, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "kebab-case")]
 pub enum DeliveryMethod {
     FastType,
     Paste,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, JsonSchema, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct VideoSnippet {
     pub id: String,
@@ -119,7 +120,7 @@ pub struct VideoSnippet {
     pub stream_deck_icon: Option<StreamDeckIcon>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, JsonSchema, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PauseStop {
     pub time: f64,
@@ -133,7 +134,7 @@ pub struct PauseStop {
 
 /// ZoomIt-style zoom for a pause stop: centered on a point (percent of the
 /// video frame) at a magnification `scale`, animated over `duration_ms`.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, JsonSchema, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PauseZoom {
     pub x: f64,
@@ -143,7 +144,7 @@ pub struct PauseZoom {
     pub duration_ms: Option<f64>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, JsonSchema, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PauseSpotlight {
     pub regions: Vec<PauseSpotlightRegion>,
@@ -153,7 +154,7 @@ pub struct PauseSpotlight {
     pub style: Option<PauseSpotlightStyle>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, JsonSchema, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum PauseSpotlightRegion {
     Rectangle {
@@ -164,7 +165,7 @@ pub enum PauseSpotlightRegion {
     },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, JsonSchema, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PauseSpotlightStyle {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -179,7 +180,7 @@ pub struct PauseSpotlightStyle {
     pub glow: Option<bool>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, JsonSchema, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct TransitionAction {
     pub trigger_at: String,
@@ -190,7 +191,7 @@ pub struct TransitionAction {
     pub y: Option<i32>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, JsonSchema, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Script {
     pub id: String,
@@ -204,7 +205,7 @@ pub struct Script {
     pub stream_deck_icon: Option<StreamDeckIcon>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, JsonSchema, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AutomationContributionGroup {
     pub id: String,
@@ -212,7 +213,7 @@ pub struct AutomationContributionGroup {
     pub contributions: Vec<AutomationContribution>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, JsonSchema, Serialize, Deserialize, PartialEq)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -258,7 +259,7 @@ pub enum AutomationContribution {
     },
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, JsonSchema, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum WaitForTarget {
     Url,
@@ -321,7 +322,7 @@ impl AutomationContribution {
 }
 
 /// Complete project data returned when opening a project
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, JsonSchema, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectData {
     pub project: Project,

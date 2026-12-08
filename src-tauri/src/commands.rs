@@ -68,26 +68,7 @@ pub fn open_project(
 
 /// Reads and parses a project folder exactly as opening it does.
 pub fn load_project_data(project_dir: &std::path::Path) -> Result<ProjectData, String> {
-    let project_json = fs::read_to_string(project_dir.join("project.json"))
-        .map_err(|e| format!("Failed to read project.json: {e}"))?;
-    let project: Project = serde_json::from_str(&project_json)
-        .map_err(|e| format!("Failed to parse project.json: {e}"))?;
-
-    let text_json = fs::read_to_string(project_dir.join("text-snippets.json"))
-        .map_err(|e| format!("Failed to read text-snippets.json: {e}"))?;
-    let text_snippets: Vec<TextSnippet> = serde_json::from_str(&text_json)
-        .map_err(|e| format!("Failed to parse text-snippets.json: {e}"))?;
-
-    let video_json = fs::read_to_string(project_dir.join("video-snippets.json"))
-        .map_err(|e| format!("Failed to read video-snippets.json: {e}"))?;
-    let video_snippets: Vec<VideoSnippet> = serde_json::from_str(&video_json)
-        .map_err(|e| format!("Failed to parse video-snippets.json: {e}"))?;
-
-    Ok(ProjectData {
-        project,
-        text_snippets,
-        video_snippets,
-    })
+    snipsy_core::store::load_project_data(project_dir)
 }
 
 #[tauri::command]
@@ -148,21 +129,7 @@ pub fn save_project_variables(
     })
 }
 
-pub fn validate_variables(variables: &[ProjectVariable]) -> Result<(), String> {
-    let mut seen = std::collections::HashSet::new();
-    for variable in variables {
-        if !crate::snippet_text::is_variable_name(&variable.name) {
-            return Err(format!(
-                "Invalid variable name \"{}\": use a-z, 0-9, - and _, starting with a letter or digit.",
-                variable.name
-            ));
-        }
-        if !seen.insert(variable.name.as_str()) {
-            return Err(format!("Variable \"{}\" is defined twice.", variable.name));
-        }
-    }
-    Ok(())
-}
+pub use snipsy_core::rules::validate_variables;
 
 /// Variables from `project.json`, checked so a hand-edited file can't make a
 /// `{{var:...}}` token ambiguous.
@@ -585,28 +552,7 @@ pub fn load_automations(
     project_path: String,
     auditaur_trace_context: Option<IpcTraceContext>,
 ) -> Result<Vec<Script>, String> {
-    let mut automations = Vec::new();
-    let automations_dir = PathBuf::from(&project_path).join("automations");
-
-    if !automations_dir.exists() {
-        return Ok(vec![]);
-    }
-
-    let entries = fs::read_dir(&automations_dir)
-        .map_err(|e| format!("Failed to read automations directory: {e}"))?;
-    for entry in entries {
-        let entry = entry.map_err(|e| format!("Failed to read directory entry: {e}"))?;
-        let path = entry.path();
-        if path.extension().is_some_and(|ext| ext == "json") {
-            let content = fs::read_to_string(&path)
-                .map_err(|e| format!("Failed to read automation file: {e}"))?;
-            let automation: Script = serde_json::from_str(&content)
-                .map_err(|e| format!("Failed to parse automation file: {e}"))?;
-            automations.push(automation);
-        }
-    }
-
-    Ok(automations)
+    snipsy_core::store::load_automations(&PathBuf::from(&project_path))
 }
 
 #[tauri::command]

@@ -73,16 +73,7 @@ pub fn contribution_label(contribution: &AutomationContribution) -> String {
     }
 }
 
-pub fn validate_site_url(url: &str) -> Result<(), String> {
-    let trimmed = url.trim();
-    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
-        return Err("Open site contributions require an http:// or https:// URL.".into());
-    }
-    if trimmed.chars().any(char::is_control) || trimmed.contains('"') {
-        return Err("Open site URL contains unsupported characters.".into());
-    }
-    Ok(())
-}
+pub use snipsy_core::rules::validate_site_url;
 
 pub fn open_site(url: &str) -> Result<(), String> {
     validate_site_url(url)?;
