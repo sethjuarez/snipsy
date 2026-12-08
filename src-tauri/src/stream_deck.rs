@@ -233,7 +233,7 @@ pub async fn trigger_stream_deck_button(
         StreamDeckAction::Automation(script) => {
             let cancel_token = Arc::new(AtomicBool::new(false));
             // Plan, check trust and take the shared run slot before publishing,
-            // so an unreviewed launch or a busy Prepare is reported on the key.
+            // so an unreviewed launch or a busy run is reported on the key.
             let run = crate::automation_runner::BackgroundRun::admit(
                 &app,
                 &project_path,

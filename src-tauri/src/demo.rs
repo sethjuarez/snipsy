@@ -69,14 +69,6 @@ pub struct AppState {
     pub demo: Mutex<DemoState>,
 }
 
-pub fn is_demo_active(state: &AppState) -> bool {
-    state
-        .demo
-        .lock()
-        .map(|demo| demo.active)
-        .unwrap_or_else(|poisoned| poisoned.into_inner().active)
-}
-
 impl Default for AppState {
     fn default() -> Self {
         Self {

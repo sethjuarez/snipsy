@@ -1,4 +1,4 @@
-//! Runs automations and Prepare, one at a time, whatever starts them: the app,
+//! Runs automations one at a time, whatever starts them: the app,
 //! a demo hotkey, or a Stream Deck key.
 //!
 //! A run is loaded, resolved and validated into a [`RunPlan`] before anything
@@ -33,13 +33,6 @@ const TRUST_FILE: &str = "automation-trust.json";
 
 // ---------------------------------------------------------------------------
 // Plans
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum RunKind {
-    Automation,
-    Prepare,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -99,9 +92,6 @@ impl PlanAction {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlanStep {
-    pub automation_id: String,
-    pub automation_title: String,
-    pub automation_index: usize,
     pub label: String,
     pub action: PlanAction,
     pub dedupe_key: Option<String>,
@@ -109,11 +99,9 @@ pub struct PlanStep {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct RunPlan {
-    pub kind: RunKind,
     pub title: String,
     /// Canonical project folder; trust is recorded per project.
     pub project_identity: String,
-    pub automation_count: usize,
     pub steps: Vec<PlanStep>,
 }
 
@@ -129,111 +117,39 @@ impl RunPlan {
     }
 }
 
-/// What to run: one automation, or the project's Prepare list.
-pub enum PlanRequest<'a> {
-    Automation(&'a str),
-    Prepare,
-}
-
 /// Reads, resolves and validates everything a run needs. Nothing runs here.
-pub fn load_plan(project_path: &str, request: &PlanRequest) -> Result<RunPlan, String> {
+pub fn load_plan(project_path: &str, automation_id: &str) -> Result<RunPlan, String> {
     let project_dir = Path::new(project_path);
-    let now = chrono::Local::now();
+    let script = crate::scripting::load_automation(project_path, automation_id)?;
     let mut random = crate::tokens::random_for_delivery();
-    let resolve = |script: Script, random: &mut dyn FnMut(u32) -> String| {
-        let title = script.title.clone();
-        crate::scripting::resolve_script(
-            script,
-            || crate::commands::load_project_variables(project_dir),
-            now,
-            &mut |n| random(n),
-        )
-        .map_err(|error| (title, error))
-    };
-    match request {
-        PlanRequest::Automation(id) => {
-            let script = crate::scripting::load_automation(project_path, id)?;
-            let script = resolve(script, &mut random).map_err(|(_, error)| error)?;
-            let title = script.title.clone();
-            plan_from_scripts(RunKind::Automation, title, project_dir, vec![script])
-        }
-        PlanRequest::Prepare => {
-            let project = crate::commands::load_project_data(project_dir)?.project;
-            let ids = &project.prepare_automation_ids;
-            validate_prepare_ids(ids, |id| {
-                project_dir
-                    .join("automations")
-                    .join(format!("{id}.json"))
-                    .is_file()
-            })?;
-            let mut scripts = Vec::new();
-            for id in ids {
-                let script = crate::scripting::load_automation(project_path, id)?;
-                scripts.push(
-                    resolve(script, &mut random)
-                        .map_err(|(title, error)| format!("{title}: {error}"))?,
-                );
-            }
-            plan_from_scripts(RunKind::Prepare, "Prepare".into(), project_dir, scripts)
-        }
-    }
+    let script = crate::scripting::resolve_script(
+        script,
+        || crate::commands::load_project_variables(project_dir),
+        chrono::Local::now(),
+        &mut random,
+    )?;
+    plan_from_script(project_dir, &script)
 }
 
-pub fn validate_prepare_ids(ids: &[String], exists: impl Fn(&str) -> bool) -> Result<(), String> {
-    if ids.is_empty() {
-        return Err("Prepare has no automations yet. Turn on \u{201c}Include in Prepare\u{201d} for an automation in Setup \u{2192} Automations.".into());
-    }
-    let mut seen = HashSet::new();
-    for id in ids {
-        if !seen.insert(id.as_str()) {
-            return Err(format!("Prepare lists automation \"{id}\" twice."));
-        }
-        if !crate::commands::is_safe_automation_id(id) || !exists(id) {
-            return Err(format!(
-                "Prepare lists an automation that no longer exists ({id}). Remove it from the Prepare order in Setup \u{2192} Automations."
-            ));
-        }
-    }
-    Ok(())
-}
-
-/// Turns resolved automations into plan steps, checking programs, folders and
+/// Turns a resolved automation into plan steps, checking programs, folders and
 /// wait targets now so a bad step fails before the first one runs.
-pub fn plan_from_scripts(
-    kind: RunKind,
-    title: String,
-    project_dir: &Path,
-    scripts: Vec<Script>,
-) -> Result<RunPlan, String> {
-    let prefix_errors = kind == RunKind::Prepare;
+pub fn plan_from_script(project_dir: &Path, script: &Script) -> Result<RunPlan, String> {
     let mut steps = Vec::new();
-    for (automation_index, script) in scripts.iter().enumerate() {
-        for (group_index, group) in script.contribution_groups.iter().enumerate() {
-            for (index, contribution) in group.contributions.iter().enumerate() {
-                let place = format!("Step {} action {}", group_index + 1, index + 1);
-                let action = plan_action(project_dir, contribution).map_err(|error| {
-                    if prefix_errors {
-                        format!("{}: {place}: {error}", script.title)
-                    } else {
-                        format!("{place}: {error}")
-                    }
-                })?;
-                steps.push(PlanStep {
-                    automation_id: script.id.clone(),
-                    automation_title: script.title.clone(),
-                    automation_index,
-                    label: crate::scripting::contribution_label(contribution),
-                    action,
-                    dedupe_key: crate::scripting::idempotency_key(contribution),
-                });
-            }
+    for (group_index, group) in script.contribution_groups.iter().enumerate() {
+        for (index, contribution) in group.contributions.iter().enumerate() {
+            let action = plan_action(project_dir, contribution).map_err(|error| {
+                format!("Step {} action {}: {error}", group_index + 1, index + 1)
+            })?;
+            steps.push(PlanStep {
+                label: crate::scripting::contribution_label(contribution),
+                action,
+                dedupe_key: crate::scripting::idempotency_key(contribution),
+            });
         }
     }
     Ok(RunPlan {
-        kind,
-        title,
+        title: script.title.clone(),
         project_identity: project_identity(project_dir),
-        automation_count: scripts.len(),
         steps,
     })
 }
@@ -481,8 +397,6 @@ pub enum RunStatus {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StepResult {
-    pub automation_id: String,
-    pub automation_title: String,
     pub label: String,
     pub kind: &'static str,
     pub status: StepStatus,
@@ -493,7 +407,6 @@ pub struct StepResult {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewLaunch {
-    pub automation_title: String,
     pub label: String,
     #[serde(flatten)]
     pub spec: LaunchSpec,
@@ -503,7 +416,6 @@ pub struct ReviewLaunch {
 #[serde(rename_all = "camelCase")]
 pub struct ReviewRequest {
     pub review_id: String,
-    pub kind: RunKind,
     pub title: String,
     pub launches: Vec<ReviewLaunch>,
 }
@@ -513,7 +425,6 @@ pub struct ReviewRequest {
 pub struct RunResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run_id: Option<String>,
-    pub kind: RunKind,
     pub title: String,
     pub source: RunSource,
     pub status: RunStatus,
@@ -524,16 +435,9 @@ pub struct RunResult {
 }
 
 impl RunResult {
-    fn rejected(
-        kind: RunKind,
-        title: String,
-        source: RunSource,
-        status: RunStatus,
-        message: String,
-    ) -> Self {
+    fn rejected(title: String, source: RunSource, status: RunStatus, message: String) -> Self {
         Self {
             run_id: None,
-            kind,
             title,
             source,
             status,
@@ -548,12 +452,9 @@ impl RunResult {
 #[serde(rename_all = "camelCase")]
 pub struct RunProgress {
     pub run_id: String,
-    pub kind: RunKind,
     pub title: String,
     pub step_index: usize,
     pub step_count: usize,
-    pub automation_index: usize,
-    pub automation_count: usize,
     pub step: StepResult,
 }
 
@@ -708,8 +609,6 @@ pub fn execute_plan(
         .steps
         .iter()
         .map(|step| StepResult {
-            automation_id: step.automation_id.clone(),
-            automation_title: step.automation_title.clone(),
             label: step.label.clone(),
             kind: step.action.kind(),
             status: StepStatus::Pending,
@@ -719,12 +618,9 @@ pub fn execute_plan(
     let emit = |steps: &[StepResult], index: usize| {
         env.progress(&RunProgress {
             run_id: run_id.into(),
-            kind: plan.kind,
             title: plan.title.clone(),
             step_index: index,
             step_count: plan.steps.len(),
-            automation_index: plan.steps[index].automation_index,
-            automation_count: plan.automation_count,
             step: steps[index].clone(),
         });
     };
@@ -747,7 +643,7 @@ pub fn execute_plan(
         }
         steps[index].status = StepStatus::Running;
         emit(&steps, index);
-        tracing::info!(run_id, step = %step.label, automation = %step.automation_title, "Running automation step");
+        tracing::info!(run_id, step = %step.label, automation = %plan.title, "Running automation step");
         match run_step(env, step, cancel) {
             Ok(StepOutcome::Done(detail)) => {
                 steps[index].status = StepStatus::Succeeded;
@@ -774,12 +670,7 @@ pub fn execute_plan(
                 steps[index].status = StepStatus::Failed;
                 steps[index].detail = Some(error.clone());
                 emit(&steps, index);
-                let failed = if plan.kind == RunKind::Prepare {
-                    format!("{} \u{2192} {}", step.automation_title, step.label)
-                } else {
-                    step.label.clone()
-                };
-                failure = Some(format!("{failed}: {error}"));
+                failure = Some(format!("{}: {error}", step.label));
                 status = RunStatus::Failed;
                 break;
             }
@@ -816,7 +707,6 @@ pub fn execute_plan(
     };
     RunResult {
         run_id: Some(run_id.into()),
-        kind: plan.kind,
         title: plan.title.clone(),
         source,
         status,
@@ -838,7 +728,6 @@ pub trait TrustStore {
 #[serde(rename_all = "camelCase")]
 pub struct ActiveRunStatus {
     pub run_id: String,
-    pub kind: RunKind,
     pub title: String,
     pub source: RunSource,
 }
@@ -929,7 +818,6 @@ impl Coordinator {
         *active = Some(ActiveRun {
             status: ActiveRunStatus {
                 run_id: run_id.clone(),
-                kind: plan.kind,
                 title: plan.title.clone(),
                 source,
             },
@@ -985,14 +873,12 @@ impl Coordinator {
         }
         let review = ReviewRequest {
             review_id: uuid::Uuid::new_v4().to_string(),
-            kind: plan.kind,
             title: plan.title.clone(),
             launches: plan
                 .steps
                 .iter()
                 .filter_map(|step| match &step.action {
                     PlanAction::LaunchApp(spec) => Some(ReviewLaunch {
-                        automation_title: step.automation_title.clone(),
                         label: step.label.clone(),
                         spec: spec.clone(),
                     }),
@@ -1458,14 +1344,13 @@ async fn execute_admitted(
 async fn start_app_run(
     app: tauri::AppHandle,
     project_path: String,
-    request: PlanRequest<'_>,
+    automation_id: &str,
 ) -> Result<RunResult, String> {
     coordinator().ensure_idle()?;
-    let plan = load_plan(&project_path, &request)?;
+    let plan = load_plan(&project_path, automation_id)?;
     match coordinator().preflight(plan, RunSource::App, &trust_store(&app)?)? {
         Preflight::Review(review) => Ok(RunResult {
             run_id: None,
-            kind: review.kind,
             title: review.title.clone(),
             source: RunSource::App,
             status: RunStatus::ReviewRequired,
@@ -1496,7 +1381,7 @@ impl BackgroundRun {
         cancel: Arc<AtomicBool>,
     ) -> Result<Self, String> {
         coordinator().ensure_idle()?;
-        let plan = load_plan(project_path, &PlanRequest::Automation(automation_id))?;
+        let plan = load_plan(project_path, automation_id)?;
         let plan = match coordinator().preflight(plan, source, &trust_store(app)?)? {
             Preflight::Ready(plan) => plan,
             Preflight::Review(review) => return Err(review_required_message(&review.title)),
@@ -1533,7 +1418,6 @@ pub fn report_refused(app: &tauri::AppHandle, source: RunSource, title: &str, me
         RunStatus::Failed
     };
     SystemEnv::new(app.clone()).finished(&RunResult::rejected(
-        RunKind::Automation,
         title.into(),
         source,
         status,
@@ -1549,21 +1433,7 @@ pub async fn run_automation(
     script_id: String,
     auditaur_trace_context: Option<tauri_plugin_auditaur::IpcTraceContext>,
 ) -> Result<RunResult, String> {
-    start_app_run(app, project_path, PlanRequest::Automation(&script_id)).await
-}
-
-#[tauri::command]
-#[tauri_plugin_auditaur::instrument_ipc(err, skip(app, state))]
-pub async fn run_prepare(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, crate::demo::AppState>,
-    project_path: String,
-    auditaur_trace_context: Option<tauri_plugin_auditaur::IpcTraceContext>,
-) -> Result<RunResult, String> {
-    if crate::demo::is_demo_active(&state) {
-        return Err("Prepare is off during a live demo. Stop the demo first.".into());
-    }
-    start_app_run(app, project_path, PlanRequest::Prepare).await
+    start_app_run(app, project_path, &script_id).await
 }
 
 /// Runs the reviewed plan exactly as shown, optionally remembering the trust.
@@ -1707,15 +1577,12 @@ mod tests {
         }
     }
 
-    fn step(automation: &str, label: &str, action: PlanAction) -> PlanStep {
+    fn step(label: &str, action: PlanAction) -> PlanStep {
         let dedupe_key = match &action {
             PlanAction::OpenSite { url } => Some(format!("openSite:{url}")),
             _ => None,
         };
         PlanStep {
-            automation_id: automation.into(),
-            automation_title: automation.to_uppercase(),
-            automation_index: 0,
             label: label.into(),
             action,
             dedupe_key,
@@ -1745,16 +1612,14 @@ mod tests {
         }
     }
 
-    fn plan(kind: RunKind, steps: Vec<PlanStep>) -> RunPlan {
+    fn plan(steps: Vec<PlanStep>) -> RunPlan {
+        titled("Demo", steps)
+    }
+
+    fn titled(title: &str, steps: Vec<PlanStep>) -> RunPlan {
         RunPlan {
-            kind,
-            title: if kind == RunKind::Prepare {
-                "Prepare".into()
-            } else {
-                "Demo".into()
-            },
+            title: title.into(),
             project_identity: "/project".into(),
-            automation_count: 1,
             steps,
         }
     }
@@ -1773,12 +1638,10 @@ mod tests {
             probes: Mutex::new(VecDeque::from([Ok(())])),
             ..Default::default()
         };
-        let plan = plan(
-            RunKind::Prepare,
-            vec![
-                step("a", "Docs", site("https://snipsy.dev")),
-                step("a", "Editor", launch("/bin/editor", false)),
-                step("b", "Server", wait_port(5173, 30)),
+        let plan = plan(vec![
+                step("Docs", site("https://snipsy.dev")),
+                step("Editor", launch("/bin/editor", false)),
+                step("Server", wait_port(5173, 30)),
             ],
         );
         let result = run(&plan, &env);
@@ -1822,12 +1685,10 @@ mod tests {
             fail_launch: true,
             ..Default::default()
         };
-        let plan = plan(
-            RunKind::Prepare,
-            vec![
-                step("a", "Docs", site("https://snipsy.dev")),
-                step("b", "Editor", launch("/bin/editor", false)),
-                step("b", "Other", site("https://other.test")),
+        let plan = plan(vec![
+                step("Docs", site("https://snipsy.dev")),
+                step("Editor", launch("/bin/editor", false)),
+                step("Other", site("https://other.test")),
             ],
         );
         let result = run(&plan, &env);
@@ -1840,7 +1701,7 @@ mod tests {
                 StepStatus::Pending
             ]
         );
-        assert_eq!(result.message, "B \u{2192} Editor: access denied");
+        assert_eq!(result.message, "Editor: access denied");
         assert!(!env.log().iter().any(|line| line.contains("other.test")));
     }
 
@@ -1851,11 +1712,9 @@ mod tests {
             cancel_after_probes: Some((3, cancel.clone())),
             ..Default::default()
         };
-        let plan = plan(
-            RunKind::Automation,
-            vec![
-                step("a", "Server", wait_port(5173, 30)),
-                step("a", "Docs", site("https://snipsy.dev")),
+        let plan = plan(vec![
+                step("Server", wait_port(5173, 30)),
+                step("Docs", site("https://snipsy.dev")),
             ],
         );
         let result = execute_plan(&plan, "run-1", RunSource::App, &env, &cancel);
@@ -1881,9 +1740,7 @@ mod tests {
             cancel_after_probes: Some((1, cancel.clone())),
             ..Default::default()
         };
-        let plan = plan(
-            RunKind::Automation,
-            vec![step("a", "Server", wait_port(5173, 30))],
+        let plan = plan(vec![step("Server", wait_port(5173, 30))],
         );
         let result = execute_plan(&plan, "run-1", RunSource::App, &env, &cancel);
         assert_eq!(result.status, RunStatus::Cancelled);
@@ -1899,9 +1756,7 @@ mod tests {
             ..Default::default()
         };
         // The deadline passes during the first probe, so the wait would time out.
-        let plan = plan(
-            RunKind::Automation,
-            vec![step("a", "Server", wait_port(5173, 1))],
+        let plan = plan(vec![step("Server", wait_port(5173, 1))],
         );
         let result = execute_plan(&plan, "run-1", RunSource::App, &env, &cancel);
         assert_eq!(result.status, RunStatus::Cancelled);
@@ -1931,9 +1786,7 @@ mod tests {
     #[test]
     fn cancel_before_the_first_step_runs_nothing() {
         let env = FakeEnv::default();
-        let plan = plan(
-            RunKind::Automation,
-            vec![step("a", "Docs", site("https://snipsy.dev"))],
+        let plan = plan(vec![step("Docs", site("https://snipsy.dev"))],
         );
         let result = execute_plan(&plan, "run-1", RunSource::App, &env, &AtomicBool::new(true));
         assert_eq!(result.status, RunStatus::Cancelled);
@@ -1943,11 +1796,9 @@ mod tests {
     #[test]
     fn wait_times_out_with_the_target_and_last_error() {
         let env = FakeEnv::default();
-        let plan = plan(
-            RunKind::Automation,
-            vec![
-                step("a", "Server", wait_port(5173, 30)),
-                step("a", "Docs", site("https://snipsy.dev")),
+        let plan = plan(vec![
+                step("Server", wait_port(5173, 30)),
+                step("Docs", site("https://snipsy.dev")),
             ],
         );
         let result = run(&plan, &env);
@@ -1972,9 +1823,7 @@ mod tests {
             ])),
             ..Default::default()
         };
-        let plan = plan(
-            RunKind::Automation,
-            vec![step("a", "Server", wait_port(5173, 30))],
+        let plan = plan(vec![step("Server", wait_port(5173, 30))],
         );
         let result = run(&plan, &env);
         assert_eq!(result.status, RunStatus::Succeeded);
@@ -1987,9 +1836,7 @@ mod tests {
             running: vec!["/bin/editor".into()],
             ..Default::default()
         };
-        let plan_skip = plan(
-            RunKind::Automation,
-            vec![step("a", "Editor", launch("/bin/editor", true))],
+        let plan_skip = plan(vec![step("Editor", launch("/bin/editor", true))],
         );
         let result = run(&plan_skip, &running);
         assert_eq!(statuses(&result), [StepStatus::Skipped]);
@@ -2006,9 +1853,7 @@ mod tests {
         );
         assert_eq!(unknown.log(), ["launch /bin/editor"]);
 
-        let opted_out = plan(
-            RunKind::Automation,
-            vec![step("a", "Editor", launch("/bin/editor", false))],
+        let opted_out = plan(vec![step("Editor", launch("/bin/editor", false))],
         );
         let env = FakeEnv {
             running: vec!["/bin/editor".into()],
@@ -2020,11 +1865,9 @@ mod tests {
     #[test]
     fn duplicate_sites_open_once_per_run() {
         let env = FakeEnv::default();
-        let plan = plan(
-            RunKind::Prepare,
-            vec![
-                step("a", "Docs", site("https://snipsy.dev")),
-                step("b", "Docs again", site("https://snipsy.dev")),
+        let plan = plan(vec![
+                step("Docs", site("https://snipsy.dev")),
+                step("Docs again", site("https://snipsy.dev")),
             ],
         );
         let result = run(&plan, &env);
@@ -2038,10 +1881,10 @@ mod tests {
     #[test]
     fn only_one_run_is_admitted_across_entry_points() {
         let coordinator = Coordinator::default();
-        let demo = plan(RunKind::Automation, vec![]);
-        let prepare = plan(RunKind::Prepare, vec![]);
+        let demo = plan(vec![]);
+        let setup = titled("Setup", vec![]);
         let first = coordinator
-            .try_admit(&prepare, RunSource::App, Arc::new(AtomicBool::new(false)))
+            .try_admit(&setup, RunSource::App, Arc::new(AtomicBool::new(false)))
             .unwrap();
         for source in [RunSource::App, RunSource::Hotkey, RunSource::StreamDeck] {
             let error = coordinator
@@ -2050,11 +1893,11 @@ mod tests {
                 .unwrap();
             assert_eq!(
                 error,
-                "Prepare is still running. Wait for it to finish or cancel it first."
+                "Setup is still running. Wait for it to finish or cancel it first."
             );
         }
         assert!(coordinator.ensure_idle().is_err());
-        assert_eq!(coordinator.status().unwrap().kind, RunKind::Prepare);
+        assert_eq!(coordinator.status().unwrap().title, "Setup");
         assert!(coordinator.cancel_active());
         assert!(first.cancel.load(Ordering::SeqCst));
         drop(first);
@@ -2069,9 +1912,7 @@ mod tests {
     fn untrusted_launches_need_review_and_hotkeys_refuse_them() {
         let coordinator = Coordinator::default();
         let trust = MemoryTrust::default();
-        let launching = plan(
-            RunKind::Automation,
-            vec![step("a", "Editor", launch("/bin/editor", false))],
+        let launching = plan(vec![step("Editor", launch("/bin/editor", false))],
         );
 
         for source in [RunSource::Hotkey, RunSource::StreamDeck] {
@@ -2124,9 +1965,7 @@ mod tests {
     #[test]
     fn plans_without_launches_need_no_review() {
         let coordinator = Coordinator::default();
-        let sites = plan(
-            RunKind::Automation,
-            vec![step("a", "Docs", site("https://snipsy.dev"))],
+        let sites = plan(vec![step("Docs", site("https://snipsy.dev"))],
         );
         assert!(plan_hash(&sites).is_none());
         assert!(matches!(
@@ -2140,9 +1979,7 @@ mod tests {
     #[test]
     fn dismissed_reviews_cannot_be_approved() {
         let coordinator = Coordinator::default();
-        let launching = plan(
-            RunKind::Automation,
-            vec![step("a", "Editor", launch("/bin/editor", false))],
+        let launching = plan(vec![step("Editor", launch("/bin/editor", false))],
         );
         let Preflight::Review(review) = coordinator
             .preflight(launching, RunSource::App, &MemoryTrust::default())
@@ -2152,23 +1989,6 @@ mod tests {
         };
         coordinator.dismiss_review(&review.review_id);
         assert!(coordinator.take_review(&review.review_id).is_err());
-    }
-
-    #[test]
-    fn prepare_ids_are_checked_before_anything_runs() {
-        let exists = |id: &str| id != "gone";
-        assert!(validate_prepare_ids(&[], exists)
-            .unwrap_err()
-            .contains("no automations"));
-        assert_eq!(
-            validate_prepare_ids(&["a".into(), "a".into()], exists).unwrap_err(),
-            "Prepare lists automation \"a\" twice."
-        );
-        assert!(validate_prepare_ids(&["a".into(), "gone".into()], exists)
-            .unwrap_err()
-            .contains("no longer exists (gone)"));
-        assert!(validate_prepare_ids(&["../escape".into()], |_| true).is_err());
-        assert!(validate_prepare_ids(&["a".into(), "b".into()], exists).is_ok());
     }
 
     #[test]
@@ -2269,14 +2089,8 @@ mod tests {
             stream_deck_icon: None,
         };
         assert_eq!(
-            plan_from_scripts(
-                RunKind::Prepare,
-                "Prepare".into(),
-                project.path(),
-                vec![script]
-            )
-            .unwrap_err(),
-            "Setup: Step 1 action 2: Program not found: missing-app-for-snipsy-tests"
+            plan_from_script(project.path(), &script).unwrap_err(),
+            "Step 1 action 2: Program not found: missing-app-for-snipsy-tests"
         );
     }
 

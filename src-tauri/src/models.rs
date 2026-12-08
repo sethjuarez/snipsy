@@ -14,9 +14,6 @@ pub struct Project {
     pub variables: Vec<ProjectVariable>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token_grammar: Option<u32>,
-    /// Automations Prepare runs, in order.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub prepare_automation_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -347,25 +344,11 @@ mod tests {
                 description: None,
             }],
             token_grammar: Some(TOKEN_GRAMMAR),
-            prepare_automation_ids: vec!["b".into(), "a".into()],
         };
         let json = serde_json::to_string(&project).unwrap();
         assert!(json.contains("\"tokenGrammar\":1"), "{json}");
-        assert!(
-            json.contains("\"prepareAutomationIds\":[\"b\",\"a\"]"),
-            "{json}"
-        );
         let deserialized: Project = serde_json::from_str(&json).unwrap();
         assert_eq!(project, deserialized);
-    }
-
-    #[test]
-    fn empty_prepare_list_is_not_written() {
-        let project: Project = serde_json::from_str(r#"{"name":"Old","description":""}"#).unwrap();
-        assert!(project.prepare_automation_ids.is_empty());
-        assert!(!serde_json::to_string(&project)
-            .unwrap()
-            .contains("prepareAutomationIds"));
     }
 
     #[test]

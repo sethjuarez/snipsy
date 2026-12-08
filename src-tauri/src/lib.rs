@@ -118,12 +118,10 @@ pub fn run() {
             playback::show_playback_window,
             playback::close_playback_window,
             automation_runner::run_automation,
-            automation_runner::run_prepare,
             automation_runner::approve_automation_review,
             automation_runner::dismiss_automation_review,
             automation_runner::cancel_automation_run,
             automation_runner::get_automation_run_status,
-            commands::save_prepare_automations,
             stream_deck::list_stream_deck_buttons,
 
             stream_deck_control::set_stream_deck_active_project,

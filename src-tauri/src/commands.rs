@@ -609,69 +609,6 @@ pub fn load_automations(
     Ok(automations)
 }
 
-/// Automation IDs name files in `automations/`, so they can't hold path parts.
-pub fn is_safe_automation_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 128
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-}
-
-/// Checks and cleans an ordered Prepare list: trimmed, no blanks or repeats,
-/// and every ID names an automation in the project.
-pub fn normalize_prepare_ids(
-    project_dir: &std::path::Path,
-    ids: Vec<String>,
-) -> Result<Vec<String>, String> {
-    let mut seen = std::collections::HashSet::new();
-    let mut cleaned = Vec::new();
-    for id in ids {
-        let id = id.trim().to_string();
-        if id.is_empty() {
-            continue;
-        }
-        if !seen.insert(id.clone()) {
-            return Err(format!("Prepare lists automation \"{id}\" twice."));
-        }
-        if !is_safe_automation_id(&id)
-            || !project_dir
-                .join("automations")
-                .join(format!("{id}.json"))
-                .is_file()
-        {
-            return Err(format!(
-                "Automation \"{id}\" doesn't exist in this project."
-            ));
-        }
-        cleaned.push(id);
-    }
-    Ok(cleaned)
-}
-
-fn write_prepare_ids(project_dir: &std::path::Path, ids: Vec<String>) -> Result<Project, String> {
-    update_project_file(project_dir, |fields| {
-        if ids.is_empty() {
-            fields.remove("prepareAutomationIds");
-        } else {
-            fields.insert("prepareAutomationIds".into(), ids.into());
-        }
-    })
-}
-
-/// Saves which automations Prepare runs, in order.
-#[tauri::command]
-#[tauri_plugin_auditaur::instrument_ipc(err)]
-pub fn save_prepare_automations(
-    path: String,
-    ids: Vec<String>,
-    auditaur_trace_context: Option<IpcTraceContext>,
-) -> Result<Project, String> {
-    let project_dir = PathBuf::from(&path);
-    let ids = normalize_prepare_ids(&project_dir, ids)?;
-    write_prepare_ids(&project_dir, ids)
-}
-
 #[tauri::command]
 #[tauri_plugin_auditaur::instrument_ipc(err)]
 pub fn delete_automation(
@@ -685,17 +622,6 @@ pub fn delete_automation(
     if file_path.exists() {
         fs::remove_file(&file_path)
             .map_err(|e| format!("Failed to delete automation file: {e}"))?;
-    }
-    let project_dir = PathBuf::from(&project_path);
-    let prepare = load_project_data(&project_dir)
-        .map(|data| data.project.prepare_automation_ids)
-        .unwrap_or_default();
-    if prepare.iter().any(|existing| existing == &id) {
-        let remaining = prepare
-            .into_iter()
-            .filter(|existing| existing != &id)
-            .collect();
-        write_prepare_ids(&project_dir, remaining)?;
     }
     Ok(())
 }
@@ -1237,44 +1163,6 @@ mod tests {
         let automations =
             load_automations(project_path.to_string_lossy().into_owned(), None).unwrap();
         assert_eq!(automations.len(), 0);
-    }
-
-    #[test]
-    fn prepare_list_saves_in_order_and_drops_deleted_automations() {
-        let tmp = TempDir::new().unwrap();
-        let project_path = tmp.path().join("test-project");
-        let path = project_path.to_string_lossy().into_owned();
-        create_project(path.clone(), "Test".into(), "Test".into(), None).unwrap();
-        for id in ["a", "b"] {
-            let script: Script = serde_json::from_value(serde_json::json!({
-                "id": id, "title": id, "description": ""
-            }))
-            .unwrap();
-            save_automation(path.clone(), script, None).unwrap();
-        }
-
-        let project = save_prepare_automations(
-            path.clone(),
-            vec![" b ".into(), "a".into(), "".into()],
-            None,
-        )
-        .unwrap();
-        assert_eq!(project.prepare_automation_ids, ["b", "a"]);
-        assert!(
-            save_prepare_automations(path.clone(), vec!["a".into(), "a".into()], None)
-                .unwrap_err()
-                .contains("twice")
-        );
-        assert!(save_prepare_automations(path.clone(), vec!["missing".into()], None).is_err());
-        assert!(save_prepare_automations(path.clone(), vec!["../a".into()], None).is_err());
-
-        delete_automation(path.clone(), "b".into(), None).unwrap();
-        let project = load_project_data(&project_path).unwrap().project;
-        assert_eq!(project.prepare_automation_ids, ["a"]);
-
-        delete_automation(path.clone(), "a".into(), None).unwrap();
-        let json = fs::read_to_string(project_path.join("project.json")).unwrap();
-        assert!(!json.contains("prepareAutomationIds"), "{json}");
     }
 
     #[test]
