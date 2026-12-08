@@ -149,6 +149,10 @@ export class MockBackendService implements BackendService {
     return structuredClone(this.data);
   }
 
+  async takePendingOpenProject(): Promise<string | null> {
+    return null;
+  }
+
   async openProject(_path: string): Promise<ProjectData> {
     return structuredClone(this.data);
   }

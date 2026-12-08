@@ -11,6 +11,10 @@ export class TauriBackendService implements BackendService {
     return invoke<ProjectData>("create_project", { path, name, description });
   }
 
+  async takePendingOpenProject(): Promise<string | null> {
+    return (await invoke<string | null>("take_pending_open_project")) ?? null;
+  }
+
   async openProject(path: string): Promise<ProjectData> {
     return invoke<ProjectData>("open_project", { path });
   }

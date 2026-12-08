@@ -33,9 +33,14 @@ pub fn run() {
 
     tauri::Builder::default()
         // Must stay first: a second Snipsy exits here, before anything below binds or writes.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            single_instance::focus_existing_instance(app)
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            single_instance::focus_existing_instance(app, args, cwd)
         }))
+        .manage(single_instance::PendingOpenProject::new(
+            std::env::current_dir()
+                .ok()
+                .and_then(|cwd| single_instance::open_project_arg(std::env::args(), &cwd)),
+        ))
         .manage(demo::AppState::default())
         .plugin(
             tauri_plugin_auditaur::Builder::new()
@@ -91,6 +96,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            single_instance::take_pending_open_project,
             commands::create_project,
             commands::open_project,
             commands::save_project,
