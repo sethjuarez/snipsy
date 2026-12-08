@@ -12,6 +12,8 @@ Snipsy is a desktop app for live demos. A project is a folder of JSON files: `pr
 - writes atomically, and
 - returns stable JSON and exit codes.
 
+`snipsy-cli` ships with the Snipsy app. On Windows the installer puts it on the user `PATH` (`%LOCALAPPDATA%\Snipsy\snipsy-cli.exe`); on macOS it's `/Applications/Snipsy.app/Contents/MacOS/snipsy-cli`; the Linux `.deb` installs `/usr/bin/snipsy-cli`. Its version matches the app's.
+
 ## Rules
 
 - **Always pass `--json`** and read the single JSON object printed to stdout:

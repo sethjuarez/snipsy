@@ -90,12 +90,16 @@ When a user activates demo mode for a project, all of that project's hotkeys bec
 
 ### Command line (`snipsy-cli`)
 
-- `snipsy-cli` (in `src-tauri/crates/snipsy-cli`) creates and edits projects without the app, for scripts and AI agents. Install it with `cargo install --path src-tauri/crates/snipsy-cli`.
+- `snipsy-cli` (in `src-tauri/crates/snipsy-cli`) creates and edits projects without the app, for scripts and AI agents. The installer ships it next to the app:
+  - **Windows:** `snipsy-cli.exe` lands in the install folder (`%LOCALAPPDATA%\Snipsy`), which the installer adds to your user `PATH` (open a new terminal). Uninstalling removes the `PATH` entry; updates never duplicate it.
+  - **macOS:** it's inside the app bundle. Put it on your `PATH` with `sudo ln -sf /Applications/Snipsy.app/Contents/MacOS/snipsy-cli /usr/local/bin/snipsy-cli`.
+  - **Linux:** the `.deb` installs `/usr/bin/snipsy-cli`. The AppImage keeps it inside the image.
+  - **From source (development):** `cargo install --path src-tauri/crates/snipsy-cli`. `npm run prepare:cli` builds the release sidecar that `tauri build` bundles (it runs automatically from `beforeBuildCommand`).
 - It covers the project, text snippets, variables, automations (steps and `openSite`, `launchApp`, `waitFor` actions), hotkeys, validation, and `schema` (JSON Schema generated from the Rust types).
 - `--json` prints one `{"ok":…}` object. Exit codes: `0` ok, `2` usage, `3` invalid, `4` runtime error.
 - Edits go through `snipsy-core`, the library shared with the app. It locks, validates (refusing edits that add errors), keeps unknown fields, and writes atomically.
 - It never runs anything and never touches the trust store, so CLI-authored launches still get the app's launch review. The app doesn't watch files: reopen the project to see CLI edits.
-- The agent skill `skills/snipsy-authoring/SKILL.md` teaches the workflow. See also `docs/src/content/docs/features/cli.mdx`.
+- The agent skill `skills/snipsy-authoring/SKILL.md` teaches the workflow; `snipsy-cli skill` prints it from the installed binary. See also `docs/src/content/docs/features/cli.mdx`.
 
 ### Variables View
 
