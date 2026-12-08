@@ -1,6 +1,6 @@
 ---
 title: Automations
-description: Build ordered steps that open sites, launch apps and wait for servers, and run them all at once with Prepare.
+description: Build ordered steps that open sites, launch apps and wait for servers, then run them with one click.
 sidebar:
   order: 7
   badge:
@@ -10,7 +10,7 @@ sidebar:
 
 import { Aside } from '@astrojs/starlight/components';
 
-Automations prepare the machine before or during a demo. An automation can open sites, launch apps and wait for a local server to come up, so one click puts everything you need in place. **Prepare** runs a chosen list of automations in order, right before you go on stage.
+Automations prepare the machine before or during a demo. An automation can open sites, launch apps and wait for a local server to come up, so one click puts everything you need in place.
 
 <Aside type="caution" title="Experimental Feature">
 Automations are still evolving. Today they can open sites, launch apps and wait for a URL or port.
@@ -80,23 +80,12 @@ Hotkeys and Stream Deck keys never show the review. If the launches aren't trust
 
 You can cancel while Snipsy is waiting.
 
-## Prepare
-
-Prepare runs several automations in a fixed order with one click. Use it to set up everything before a demo: start the dev server, wait for it, then open the sites that need it.
-
-1. In **Automations**, turn on **Include in Prepare** for each automation you want. Each one shows its place, such as **Prepare #2**.
-2. In the **Prepare** panel at the top of the list, use the arrows to set the order, or remove an automation from Prepare.
-3. Click **Prepare** in the title bar, next to **Start**.
-
-The Prepare list is saved in `project.json` as `prepareAutomationIds`.
-
-- **Prepare** is off during a live demo and while another automation is running. **Start** never runs Prepare for you.
-- Prepare stops at the first action that fails. The result lists what already ran, so you can see how far it got.
-- After Prepare finishes, the panel shows when it last completed on this machine. Changing the list or any included automation clears that time.
-- Snipsy doesn't know which tabs are already open. Running Prepare twice opens the sites again, so you can end up with duplicate tabs.
-
 ## Running an automation
 
-Run an automation with **Run** on its row in the list, with its hotkey during demo mode, or from a Stream Deck key. Only one automation or Prepare runs at a time. While one runs, the title bar shows it with a **Cancel** button. A cancelled run is reported as cancelled, never as completed.
+Run an automation with **Run** on its row in the list, with its hotkey during demo mode, or from a Stream Deck key. Only one automation runs at a time, whether it started from the list, a hotkey or Stream Deck.
+
+- While one runs, the title bar shows its progress with a **Cancel** button. A cancelled run is reported as cancelled, never as completed.
+- A run stops at the first action that fails. The result lists what already ran, so you can see how far it got.
+- Snipsy doesn't know which tabs are already open. Running an automation twice opens its sites again, so you can end up with duplicate tabs.
 
 Automations are saved as JSON files in the project's `automations/` folder.
