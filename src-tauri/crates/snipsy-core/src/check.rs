@@ -16,8 +16,10 @@ use crate::store::{self, automation_file};
 use crate::tokens::{self, Values};
 use crate::validate::{Issue, Report};
 
-/// Longest a live check waits for one waitFor target.
-pub const LIVE_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+/// Longest a live check waits for one waitFor target. Addresses are tried in
+/// turn, and Windows takes about 2 s to report a refused one (often `::1` for
+/// `localhost`), so this leaves room to reach the next one.
+pub const LIVE_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub fn check(dir: &Path, live: bool) -> OpResult<Report> {
     let mut report = ops::check(dir)?;
