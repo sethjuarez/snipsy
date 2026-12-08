@@ -67,6 +67,8 @@ export interface BackendService {
     description: string,
   ): Promise<ProjectData>;
   openProject(path: string): Promise<ProjectData>;
+  /** Project folder another process asked this app to open (`snipsy-cli open`), taken once. */
+  takePendingOpenProject(): Promise<string | null>;
   /** Rename the project or change its description; returns the saved values. */
   saveProject(path: string, name: string, description: string): Promise<Project>;
   /** Replace the project's `{{var:name}}` values; returns the saved project. */
