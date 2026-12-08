@@ -25,6 +25,12 @@ describe("runResultToast", () => {
     expect(runResultToast(result({ status: "succeeded" }))).toMatchObject({ title: "Automation completed", tone: "success" });
   });
 
+  it("doesn't repeat the title or the review hint in a hotkey review toast", () => {
+    const message = "Review required: \u201cX\u201d launches programs that haven't been reviewed on this machine. Run it once from Snipsy to review them.";
+    const toast = runResultToast(result({ status: "reviewRequired", source: "hotkey", message }));
+    expect(toast.detail).toBe("\u201cX\u201d launches programs that haven't been reviewed on this machine. Run it once from Snipsy to review them.");
+  });
+
   it("finds the failed step among partial results", () => {
     const steps = [
       { label: "one", kind: "openSite" as const, status: "succeeded" as const },

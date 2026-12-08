@@ -16,7 +16,7 @@ export function runResultToast(result: RunResult): RunToast {
     case "cancelled":
       return { title: "Automation cancelled", detail: result.message, tone: "warning" };
     case "reviewRequired":
-      return { title: "Review required", detail: result.message, tone: "warning" };
+      return { title: "Review required", detail: result.message.replace(/^Review required:\s*/, ""), tone: "warning" };
   }
 }
 

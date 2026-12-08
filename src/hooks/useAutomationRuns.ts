@@ -45,10 +45,7 @@ export function useAutomationRuns({ projectPath, automations, showToast, onAutom
       // App runs report through their own call; only surface hotkey and Stream Deck outcomes here.
       if (result.source === "app" || (result.runId && appRunIds.current.has(result.runId))) return;
       const toast = runResultToast(result);
-      const detail = result.status === "reviewRequired"
-        ? `${result.message} Run it once from Snipsy to review the programs it launches.`
-        : toast.detail;
-      showToast(toast.title, detail, toast.tone);
+      showToast(toast.title, toast.detail, toast.tone);
     }).then(keep);
     // Subscribe first so a run that ends while we ask isn't shown forever.
     void Promise.all([progressReady, finishedReady])
