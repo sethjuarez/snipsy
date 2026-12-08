@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.28.1](https://github.com/sethjuarez/snipsy/compare/v0.28.0...v0.28.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **installer:** bundle snipsy-cli and add it to PATH ([#53](https://github.com/sethjuarez/snipsy/issues/53)) ([5d4546d](https://github.com/sethjuarez/snipsy/commit/5d4546d88f2b9ae0f36fbf9f9758e5f3a90df1a1))
+
 ## [0.28.0](https://github.com/sethjuarez/snipsy/compare/v0.27.0...v0.28.0) (2026-12-08)
 
 
