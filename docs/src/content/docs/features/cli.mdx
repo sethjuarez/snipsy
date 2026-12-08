@@ -21,13 +21,32 @@ It never prompts, never runs an automation, never opens a browser or launches a 
 
 ## Install
 
-For now, build it from the repository:
+The Snipsy installer includes `snipsy-cli`, so an agent can call it right after you install the app.
+
+| Platform | Where it is | On your `PATH`? |
+|---|---|---|
+| Windows | `%LOCALAPPDATA%\Snipsy\snipsy-cli.exe` | Yes. The installer adds the folder to your user `PATH`; open a new terminal. Uninstalling removes it, and updates never add it twice. |
+| macOS | `/Applications/Snipsy.app/Contents/MacOS/snipsy-cli` | No. Link it once: `sudo ln -sf /Applications/Snipsy.app/Contents/MacOS/snipsy-cli /usr/local/bin/snipsy-cli` |
+| Linux (`.deb`) | `/usr/bin/snipsy-cli` | Yes. |
+| Linux (AppImage) | Inside the image | No. Use the `.deb`, or build from source. |
+
+The CLI's version always matches the app's: `snipsy-cli --version`.
+
+Agents can read the authoring skill straight from the binary:
+
+```sh
+snipsy-cli skill
+```
+
+### From source
+
+For development, build it from the repository:
 
 ```sh
 cargo install --path src-tauri/crates/snipsy-cli
 ```
 
-This puts `snipsy-cli` on your `PATH` (in `~/.cargo/bin`). Shipping it with the app installer is planned.
+This puts `snipsy-cli` in `~/.cargo/bin`. `npm run prepare:cli` builds the release binary that `tauri build` bundles; `tauri build` runs it for you.
 
 ## Basics
 
@@ -65,6 +84,7 @@ Warnings never fail a command. Examples are a duplicate hotkey, or a program or 
 | `automation action remove <automation> <action>` | Remove an action. |
 | `hotkey list`, `hotkey set\|clear text\|video\|automation <id> [accel]` | Hotkeys, in Tauri accelerator format such as `CmdOrControl+Shift+1`. |
 | `schema [project\|text-snippets\|video-snippets\|automation]` | Print the JSON Schema, generated from the app's Rust types. |
+| `skill` | Print the agent skill (`SKILL.md`) that teaches an agent how to use the CLI. |
 
 Run `snipsy-cli <command> --help` for every option.
 

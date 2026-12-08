@@ -20,6 +20,9 @@ const EXIT_USAGE: u8 = 2;
 const EXIT_INVALID: u8 = 3;
 const EXIT_RUNTIME: u8 = 4;
 
+/// The agent skill, embedded so an installed CLI can onboard an agent by itself.
+const SKILL: &str = include_str!("../../../../skills/snipsy-authoring/SKILL.md");
+
 #[derive(Parser)]
 #[command(
     name = "snipsy-cli",
@@ -60,6 +63,8 @@ enum Command {
         #[arg(value_parser = clap::builder::PossibleValuesParser::new(schema::SCHEMA_NAMES))]
         name: Option<String>,
     },
+    /// Print the snipsy-authoring agent skill (SKILL.md) that explains how to use this CLI.
+    Skill,
 }
 
 #[derive(Subcommand)]
@@ -774,6 +779,11 @@ fn run(cli: Cli) -> CmdResult {
             };
             Ok(shown(data))
         }
+        Command::Skill => Ok(Done {
+            message: SKILL.trim_end().to_string(),
+            data: json!({ "name": "snipsy-authoring", "markdown": SKILL }),
+            warnings: Vec::new(),
+        }),
     }
 }
 

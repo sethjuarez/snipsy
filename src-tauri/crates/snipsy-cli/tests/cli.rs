@@ -248,6 +248,21 @@ fn a_busy_project_fails_fast_with_exit_4() {
 }
 
 #[test]
+fn skill_prints_the_bundled_authoring_skill() {
+    let skill = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../skills/snipsy-authoring/SKILL.md"),
+    )
+    .unwrap();
+    let tmp = TempDir::new().unwrap();
+    let data = ok(tmp.path(), &["skill"]);
+    assert_eq!(data["markdown"], skill.as_str());
+
+    let out = Command::new(BIN).arg("skill").output().unwrap();
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8(out.stdout).unwrap().trim_end(), skill.trim_end());
+}
+
+#[test]
 fn schema_prints_json_schema_for_each_file() {
     let tmp = TempDir::new().unwrap();
     let all = ok(tmp.path(), &["schema"]);

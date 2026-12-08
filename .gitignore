@@ -11,6 +11,9 @@ src-tauri/target/
 # Tauri generated
 src-tauri/gen/
 
+# snipsy-cli sidecar built by scripts/prepare-cli-sidecar.mjs
+src-tauri/binaries/
+
 # Environment
 .env
 .env.*
