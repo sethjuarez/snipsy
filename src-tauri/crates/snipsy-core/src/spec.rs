@@ -195,12 +195,20 @@ fn create_from_spec(dir: &Path, spec: &ProjectSpec, base: &Path, options: ApplyO
 
     // Build and check the whole project in memory first.
     let mut raw = RawProject::empty(dir);
-    let changes = converge(&mut raw, spec, base, options.prune, &Report::default())?;
+    let mut changes = converge(&mut raw, spec, base, options.prune, &Report::default())?;
+    changes.retain(|c| c.kind != Kind::Project);
+    changes.insert(0, Change { action: Action::Add, kind: Kind::Project, id: info.name.trim().to_string() });
     let report = validate::validate(&raw);
     if !report.errors.is_empty() {
         return Err(OpError::Rejected(report.errors));
     }
     let mut files = raw.touched_files();
+    // create_project writes these even when the spec leaves them empty.
+    for name in [PROJECT_FILE, TEXT_SNIPPETS_FILE, VIDEO_SNIPPETS_FILE] {
+        files.push(name.to_string());
+    }
+    files.sort();
+    files.dedup();
     if options.dry_run {
         return Ok(Applied { created: true, dry_run: true, changes, files, warnings: report.warnings });
     }
@@ -214,11 +222,6 @@ fn create_from_spec(dir: &Path, spec: &ProjectSpec, base: &Path, options: ApplyO
         });
     match result {
         Ok(outcome) => {
-            for name in [PROJECT_FILE, TEXT_SNIPPETS_FILE, VIDEO_SNIPPETS_FILE] {
-                files.push(name.to_string());
-            }
-            files.sort();
-            files.dedup();
             Ok(Applied { created: true, dry_run: false, changes, files, warnings: outcome.warnings })
         }
         Err(error) => {
