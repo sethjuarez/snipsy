@@ -158,13 +158,103 @@ export interface AutomationContributionGroup {
   contributions: AutomationContribution[];
 }
 
-export type AutomationContribution = OpenSiteContribution;
+export type AutomationContribution =
+  | OpenSiteContribution
+  | LaunchAppContribution
+  | WaitForContribution;
+
+export type AutomationContributionKind = AutomationContribution["kind"];
 
 export interface OpenSiteContribution {
   id: string;
   kind: "openSite";
   title?: string;
   url: string;
+}
+
+/** Starts a program with an argument list; never goes through a shell. */
+export interface LaunchAppContribution {
+  id: string;
+  kind: "launchApp";
+  title?: string;
+  /** Absolute, or relative to the project folder; a bare name is looked up on PATH. */
+  path: string;
+  /** One entry per argument, passed as-is. */
+  args?: string[];
+  /** Absolute or project-relative; defaults to the project folder. */
+  workingDir?: string;
+  /** Skip the launch when this executable is already running (arguments aren't compared). */
+  skipIfRunning?: boolean;
+}
+
+/** Waits until a URL answers 2xx or a TCP port accepts connections. */
+export interface WaitForContribution {
+  id: string;
+  kind: "waitFor";
+  title?: string;
+  target: "url" | "port";
+  url?: string;
+  /** Defaults to localhost. */
+  host?: string;
+  port?: number;
+  /** Defaults to 30 seconds. */
+  timeoutMs?: number;
+}
+
+export type RunSource = "app" | "hotkey" | "streamDeck";
+export type RunStatus = "succeeded" | "failed" | "cancelled" | "reviewRequired";
+export type StepStatus =
+  | "pending"
+  | "running"
+  | "succeeded"
+  | "skipped"
+  | "failed"
+  | "cancelled";
+
+export interface RunStepResult {
+  label: string;
+  kind: AutomationContributionKind;
+  status: StepStatus;
+  detail?: string;
+}
+
+/** A program a run will launch, exactly as it will start. */
+export interface ReviewLaunch {
+  label: string;
+  program: string;
+  args: string[];
+  workingDir: string;
+  skipIfRunning: boolean;
+}
+
+export interface ReviewRequest {
+  reviewId: string;
+  title: string;
+  launches: ReviewLaunch[];
+}
+
+export interface RunResult {
+  runId?: string;
+  title: string;
+  source: RunSource;
+  status: RunStatus;
+  message: string;
+  steps: RunStepResult[];
+  review?: ReviewRequest;
+}
+
+export interface ActiveRunStatus {
+  runId: string;
+  title: string;
+  source: RunSource;
+}
+
+export interface RunProgress {
+  runId: string;
+  title: string;
+  stepIndex: number;
+  stepCount: number;
+  step: RunStepResult;
 }
 
 export interface ImportedVideo {

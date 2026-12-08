@@ -1,5 +1,6 @@
 import type { ProjectVariable, Script, TextSnippet } from "../types";
 import { fieldTokenProblems, fieldVariables, referencedVariables } from "./snippetText";
+import { contributionTextFields } from "./automationContributions";
 
 /** Titles of the snippets and automations that use one variable. */
 export interface VariableUsage {
@@ -7,10 +8,10 @@ export interface VariableUsage {
   automations: string[];
 }
 
-/** The URL and title of every Open site action, the fields that accept tokens. */
+/** Every action field that accepts tokens (titles, URLs, programs, arguments, folders, hosts). */
 export function automationFields(script: Script): string[] {
   return (script.contributionGroups ?? []).flatMap((group) =>
-    group.contributions.flatMap((contribution) => [contribution.title ?? "", contribution.url]),
+    group.contributions.flatMap((contribution) => contributionTextFields(contribution).map(([, text]) => text)),
   );
 }
 

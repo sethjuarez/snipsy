@@ -32,6 +32,6 @@ describe("duplicate helpers", () => {
     expect("hotkey" in copy).toBe(false);
     expect(copy.contributionGroups![0].id).not.toBe("g");
     expect(copy.contributionGroups![0].contributions[0].id).not.toBe("c");
-    expect(copy.contributionGroups![0].contributions[0].url).toBe("https://example.com");
+    expect(copy.contributionGroups![0].contributions[0]).toMatchObject({ kind: "openSite", url: "https://example.com" });
   });
 });

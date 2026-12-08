@@ -4,6 +4,7 @@ import EmptyState from "./EmptyState";
 import type { Script } from "../types";
 import { displayHotkey, hotkeyProblem, type HotkeyOwner } from "../utils/hotkeys";
 import { matchesQuery } from "../utils/search";
+import { contributionSearchText } from "../utils/automationContributions";
 import ListFilter, { NoMatches } from "./ui/ListFilter";
 import Button from "./ui/Button";
 import Kbd from "./ui/Kbd";
@@ -26,7 +27,7 @@ interface ScriptListProps {
 export interface AutomationRunHistoryItem {
   scriptId: string;
   title: string;
-  status: "success" | "error";
+  status: "success" | "error" | "cancelled";
   message: string;
   completedAt: string;
 }
@@ -52,7 +53,7 @@ function ScriptList({ automations, onEdit, onDelete, onRun, onDuplicate, onAdd, 
       s.title,
       s.description,
       s.hotkey ? displayHotkey(s.hotkey) : undefined,
-      ...(s.contributionGroups ?? []).flatMap((group) => [group.title, ...group.contributions.flatMap((c) => [c.title, c.url])]),
+      ...(s.contributionGroups ?? []).flatMap((group) => [group.title, ...group.contributions.flatMap(contributionSearchText)]),
     ))
     : automations;
 
@@ -161,7 +162,7 @@ function AutomationRow({
         </p>
       )}
       {lastRun && (
-        <p className="flex items-center gap-1 text-sm mt-1" style={{ color: lastRun.status === "success" ? "var(--color-success)" : "var(--color-danger)" }} data-testid={`automation-last-run-${script.id}`}>
+        <p className="flex items-center gap-1 text-sm mt-1" style={{ color: lastRun.status === "success" ? "var(--color-success)" : lastRun.status === "cancelled" ? "var(--color-warning, #f59e0b)" : "var(--color-danger)" }} data-testid={`automation-last-run-${script.id}`}>
           <History size={11} />
           Last run {new Date(lastRun.completedAt).toLocaleTimeString()}: {lastRun.message}
         </p>

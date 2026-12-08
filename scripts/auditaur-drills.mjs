@@ -391,11 +391,147 @@ function seedDrillProjectFiles() {
     },
   ], null, 2)}\n`);
 
+  seedRunDrillAutomations();
+
   report.seededProject = {
     fixtureVideoPath,
     projectPath: drillProjectPath,
     videoFile: "videos/smoke-1080p.mp4",
   };
+}
+
+// Automation run drill: waitFor-only automations against a closed loopback port, so
+// the drill never launches apps or reaches the network.
+const runTimeoutId = "drill-run-timeout";
+const runSlowId = "drill-run-slow";
+const runTimeoutMs = 1_500;
+
+function findClosedLoopbackPort() {
+  const result = spawnSync(process.execPath, ["-e", [
+    "const server = require('node:net').createServer();",
+    "server.listen(0, '127.0.0.1', () => { const { port } = server.address(); server.close(() => console.log(port)); });",
+  ].join("")], { encoding: "utf8" });
+  const port = Number(result.stdout.trim());
+  if (!Number.isInteger(port) || port <= 0) throw new Error(`Could not pick a loopback port: ${result.stdout}${result.stderr}`);
+  return port;
+}
+
+function loopbackWait(id, port, timeoutMs) {
+  return { id, kind: "waitFor", title: `Wait ${timeoutMs} ms for 127.0.0.1:${port}`, target: "port", host: "127.0.0.1", port, timeoutMs };
+}
+
+function seedRunDrillAutomations() {
+  const port = findClosedLoopbackPort();
+  const automationsDir = join(drillProjectPath, "automations");
+  mkdirSync(automationsDir, { recursive: true });
+  const description = "Seeded by the Auditaur automation run drill. Waits on a closed loopback port.";
+  const automations = [
+    {
+      id: runTimeoutId,
+      title: "Drill Run Timeout",
+      description,
+      contributionGroups: [
+        { id: `${runTimeoutId}-first`, title: "Times out", contributions: [loopbackWait(`${runTimeoutId}-short`, port, runTimeoutMs)] },
+        { id: `${runTimeoutId}-second`, title: "Never runs", contributions: [loopbackWait(`${runTimeoutId}-long`, port, 30_000)] },
+      ],
+    },
+    {
+      id: runSlowId,
+      title: "Drill Run Slow",
+      description,
+      contributionGroups: [
+        { id: `${runSlowId}-group`, title: "Waits", contributions: [loopbackWait(`${runSlowId}-wait`, port, 30_000)] },
+      ],
+    },
+  ];
+  for (const automation of automations) {
+    writeFileSync(join(automationsDir, `${automation.id}.json`), `${JSON.stringify(automation, null, 2)}\n`);
+  }
+  report.runDrillPort = port;
+}
+
+// Drive calls can take seconds each, so record toasts in the page as they appear
+// instead of polling for one that may already have expired.
+function recordToasts() {
+  evaluate(`(() => {
+    window.__drillToastObserver?.disconnect();
+    const since = performance.now();
+    const seen = new Set();
+    window.__drillToasts = { since, toasts: [] };
+    const scan = () => {
+      for (const toast of document.querySelectorAll('[data-testid^="toast-"]')) {
+        if (seen.has(toast) || toast.dataset.testid === "toast-viewport") continue;
+        seen.add(toast);
+        window.__drillToasts.toasts.push({ tone: toast.dataset.testid.slice(6), text: toast.innerText, elapsedMs: Math.round(performance.now() - since) });
+      }
+    };
+    scan();
+    window.__drillToastObserver = new MutationObserver(scan);
+    window.__drillToastObserver.observe(document.body, { childList: true, subtree: true });
+    return true;
+  })()`, { label: "record toasts" });
+}
+
+function recordedToasts() {
+  return evaluate("window.__drillToasts?.toasts ?? []", { label: "read recorded toasts" }) ?? [];
+}
+
+function waitForToast(tone, title, timeoutMs) {
+  const started = Date.now();
+  let toasts = [];
+  while (Date.now() - started < timeoutMs) {
+    toasts = recordedToasts();
+    const match = toasts.find((toast) => toast.tone === tone && toast.text.includes(title));
+    if (match) return { text: match.text, elapsedMs: match.elapsedMs, toasts };
+    sleep(250);
+  }
+  return { text: null, elapsedMs: null, toasts };
+}
+
+function runAutomationRunDrill() {
+  // Stop at the first failure: the short wait times out, and the 30 s wait after it never runs.
+  waitForSelector(`[data-testid="automation-run-${runTimeoutId}"]:not([disabled])`);
+  recordToasts();
+  click(`[data-testid="automation-run-${runTimeoutId}"]`);
+  const failed = waitForToast("error", "Automation failed", 30_000);
+  assertCondition(
+    failed.text !== null && failed.elapsedMs < 20_000,
+    "a loopback waitFor timeout fails the run at the first failure",
+    failed,
+  );
+  waitForSelector(`[data-testid="automation-failed-${runTimeoutId}"]`, 5_000);
+
+  evaluate(`(() => {
+    window.__snipsyDrillRun = null;
+    window.__TAURI_INTERNALS__.invoke("run_automation", { projectPath: ${JSON.stringify(drillProjectPath)}, scriptId: ${JSON.stringify(runTimeoutId)} })
+      .then((result) => { window.__snipsyDrillRun = result; }, (error) => { window.__snipsyDrillRun = { error: String(error) }; });
+    return true;
+  })()`, { label: "run the automation over IPC to read step results" });
+  let result = null;
+  for (let attempt = 0; attempt < 60 && !result; attempt += 1) {
+    sleep(250);
+    result = evaluate("window.__snipsyDrillRun", { label: "poll automation IPC result" });
+  }
+  const statuses = result?.steps?.map((step) => step.status) ?? [];
+  assertCondition(
+    result?.status === "failed" && JSON.stringify(statuses) === JSON.stringify(["failed", "pending"]),
+    "the run returns partial results: the timed-out step failed and the next never ran",
+    { status: result?.status, message: result?.message, statuses },
+  );
+  waitForSelector(`[data-testid="automation-run-${runSlowId}"]:not([disabled])`, 5_000);
+
+  // Cancel mid-wait reports cancelled, never completed.
+  click(`[data-testid="automation-run-${runSlowId}"]`);
+  waitForSelector('[data-testid="automation-run-cancel"]', 10_000);
+  sleep(500);
+  recordToasts();
+  click('[data-testid="automation-run-cancel"]');
+  const cancelled = waitForToast("warning", "Automation cancelled", 30_000);
+  assertCondition(cancelled.text !== null && cancelled.elapsedMs < 20_000, "cancelling mid-wait reports cancelled, not success", cancelled);
+  const succeeded = recordedToasts().some((toast) => toast.tone === "success" && toast.text.includes("Automation completed"));
+  assertCondition(succeeded === false, "a cancelled run never shows Automation completed", { succeeded });
+  const lastRun = evaluate(`document.querySelector('[data-testid="automation-last-run-${runSlowId}"]')?.innerText ?? null`, { label: "read cancelled last run" });
+  assertCondition(/cancel/i.test(lastRun ?? ""), "the list row shows the run as cancelled", { lastRun });
 }
 
 function createSeededDrillProject() {
@@ -1403,6 +1539,7 @@ runVideoThumbnailDrill();
 
 click('[data-testid="nav-automations"]');
 waitForAnySelector(['[data-testid="automation-empty-state"]', '[data-testid="automation-list"]']);
+runAutomationRunDrill();
 
 runClipEditorDrills();
 runMomentImportDrill();

@@ -1,4 +1,5 @@
 mod app_settings;
+mod automation_runner;
 mod clipboard_guard;
 mod commands;
 mod delivery;
@@ -116,7 +117,11 @@ pub fn run() {
             playback::play_video,
             playback::show_playback_window,
             playback::close_playback_window,
-            scripting::run_automation,
+            automation_runner::run_automation,
+            automation_runner::approve_automation_review,
+            automation_runner::dismiss_automation_review,
+            automation_runner::cancel_automation_run,
+            automation_runner::get_automation_run_status,
             stream_deck::list_stream_deck_buttons,
 
             stream_deck_control::set_stream_deck_active_project,
