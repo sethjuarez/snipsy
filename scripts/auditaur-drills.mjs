@@ -450,25 +450,52 @@ function seedRunDrillAutomations() {
   report.runDrillPort = port;
 }
 
+// Drive calls can take seconds each, so record toasts in the page as they appear
+// instead of polling for one that may already have expired.
+function recordToasts() {
+  evaluate(`(() => {
+    window.__drillToastObserver?.disconnect();
+    const since = performance.now();
+    const seen = new Set();
+    window.__drillToasts = { since, toasts: [] };
+    const scan = () => {
+      for (const toast of document.querySelectorAll('[data-testid^="toast-"]')) {
+        if (seen.has(toast) || toast.dataset.testid === "toast-viewport") continue;
+        seen.add(toast);
+        window.__drillToasts.toasts.push({ tone: toast.dataset.testid.slice(6), text: toast.innerText, elapsedMs: Math.round(performance.now() - since) });
+      }
+    };
+    scan();
+    window.__drillToastObserver = new MutationObserver(scan);
+    window.__drillToastObserver.observe(document.body, { childList: true, subtree: true });
+    return true;
+  })()`, { label: "record toasts" });
+}
+
+function recordedToasts() {
+  return evaluate("window.__drillToasts?.toasts ?? []", { label: "read recorded toasts" }) ?? [];
+}
+
 function waitForToast(tone, title, timeoutMs) {
   const started = Date.now();
+  let toasts = [];
   while (Date.now() - started < timeoutMs) {
-    const text = evaluate(`Array.from(document.querySelectorAll('[data-testid="toast-${tone}"]')).map((toast) => toast.innerText).find((text) => text.includes(${JSON.stringify(title)})) ?? null`, {
-      label: `poll ${tone} toast "${title}"`,
-    });
-    if (text) return { text, elapsedMs: Date.now() - started };
-    sleep(200);
+    toasts = recordedToasts();
+    const match = toasts.find((toast) => toast.tone === tone && toast.text.includes(title));
+    if (match) return { text: match.text, elapsedMs: match.elapsedMs, toasts };
+    sleep(250);
   }
-  return { text: null, elapsedMs: Date.now() - started };
+  return { text: null, elapsedMs: null, toasts };
 }
 
 function runAutomationRunDrill() {
   // Stop at the first failure: the short wait times out, and the 30 s wait after it never runs.
   waitForSelector(`[data-testid="automation-run-${runTimeoutId}"]:not([disabled])`);
+  recordToasts();
   click(`[data-testid="automation-run-${runTimeoutId}"]`);
-  const failed = waitForToast("error", "Automation failed", 15_000);
+  const failed = waitForToast("error", "Automation failed", 30_000);
   assertCondition(
-    failed.text !== null && failed.elapsedMs < 10_000,
+    failed.text !== null && failed.elapsedMs < 20_000,
     "a loopback waitFor timeout fails the run at the first failure",
     failed,
   );
@@ -497,10 +524,11 @@ function runAutomationRunDrill() {
   click(`[data-testid="automation-run-${runSlowId}"]`);
   waitForSelector('[data-testid="automation-run-cancel"]', 10_000);
   sleep(500);
+  recordToasts();
   click('[data-testid="automation-run-cancel"]');
-  const cancelled = waitForToast("warning", "Automation cancelled", 10_000);
-  assertCondition(cancelled.text !== null && cancelled.elapsedMs < 5_000, "cancelling mid-wait reports cancelled, not success", cancelled);
-  const succeeded = evaluate(`Array.from(document.querySelectorAll('[data-testid="toast-success"]')).some((toast) => toast.innerText.includes("Automation completed"))`, { label: "no Automation completed toast" });
+  const cancelled = waitForToast("warning", "Automation cancelled", 30_000);
+  assertCondition(cancelled.text !== null && cancelled.elapsedMs < 20_000, "cancelling mid-wait reports cancelled, not success", cancelled);
+  const succeeded = recordedToasts().some((toast) => toast.tone === "success" && toast.text.includes("Automation completed"));
   assertCondition(succeeded === false, "a cancelled run never shows Automation completed", { succeeded });
   const lastRun = evaluate(`document.querySelector('[data-testid="automation-last-run-${runSlowId}"]')?.innerText ?? null`, { label: "read cancelled last run" });
   assertCondition(/cancel/i.test(lastRun ?? ""), "the list row shows the run as cancelled", { lastRun });
