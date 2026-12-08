@@ -39,6 +39,9 @@ pub enum RunSource {
     StreamDeck,
 }
 
+use snipsy_core::probe::{absolutize, find_program, probe_target};
+pub use snipsy_core::rules::CheckedWaitTarget as WaitTarget;
+
 /// A program launch exactly as it will run, after tokens and paths resolve.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -47,22 +50,6 @@ pub struct LaunchSpec {
     pub args: Vec<String>,
     pub working_dir: String,
     pub skip_if_running: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub enum WaitTarget {
-    Url { url: String },
-    Port { host: String, port: u16 },
-}
-
-impl std::fmt::Display for WaitTarget {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Url { url } => write!(f, "{url}"),
-            Self::Port { host, port } => write!(f, "port {host}:{port}"),
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -232,62 +219,8 @@ pub fn resolve_wait(
     timeout_ms: Option<u64>,
 ) -> Result<(WaitTarget, Duration), String> {
     let timeout = Duration::from_millis(snipsy_core::rules::wait_timeout_ms(timeout_ms));
-    let target = match snipsy_core::rules::check_wait_target(target, url, host, port)? {
-        snipsy_core::rules::CheckedWaitTarget::Url { url } => WaitTarget::Url { url },
-        snipsy_core::rules::CheckedWaitTarget::Port { host, port } => WaitTarget::Port { host, port },
-    };
+    let target = snipsy_core::rules::check_wait_target(target, url, host, port)?;
     Ok((target, timeout))
-}
-
-fn absolutize(project_dir: &Path, path: &str) -> PathBuf {
-    let candidate = Path::new(path);
-    if candidate.is_absolute() {
-        candidate.to_path_buf()
-    } else {
-        project_dir.join(candidate)
-    }
-}
-
-fn is_launchable(path: &Path) -> bool {
-    if path.is_file() {
-        return true;
-    }
-    cfg!(target_os = "macos")
-        && path.is_dir()
-        && path.extension().map(|ext| ext == "app").unwrap_or(false)
-}
-
-/// A path, or a bare program name looked up in the project folder and then on PATH.
-fn find_program(project_dir: &Path, path: &str) -> Option<PathBuf> {
-    let direct = absolutize(project_dir, path);
-    if is_launchable(&direct) {
-        return Some(direct);
-    }
-    let bare = !path.contains('/') && !path.contains('\\');
-    if !bare {
-        return None;
-    }
-    let search = std::env::var_os("PATH")?;
-    let extensions: Vec<String> =
-        if cfg!(target_os = "windows") && Path::new(path).extension().is_none() {
-            std::env::var("PATHEXT")
-                .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into())
-                .split(';')
-                .filter(|ext| !ext.is_empty())
-                .map(str::to_string)
-                .collect()
-        } else {
-            vec![String::new()]
-        };
-    for dir in std::env::split_paths(&search) {
-        for ext in &extensions {
-            let candidate = dir.join(format!("{path}{ext}"));
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-    }
-    None
 }
 
 fn strip_verbatim(path: String) -> String {
@@ -1167,111 +1100,6 @@ fn running_executables() -> Result<Vec<String>, String> {
     Err("Process detection isn't supported on this platform.".into())
 }
 
-fn probe_target(target: &WaitTarget, timeout: Duration) -> Result<(), String> {
-    match target {
-        WaitTarget::Port { host, port } => {
-            use std::net::{TcpStream, ToSocketAddrs};
-            let deadline = Instant::now() + timeout;
-            // Name lookup can't be given a timeout, so it runs on its own thread
-            // and the probe stops waiting for it at the deadline.
-            let (sender, receiver) = std::sync::mpsc::channel();
-            let lookup = (host.clone(), *port);
-            std::thread::spawn(move || {
-                let _ = sender.send(lookup.to_socket_addrs().map(Vec::from_iter));
-            });
-            let addresses = match receiver.recv_timeout(timeout) {
-                Ok(result) => result.map_err(|e| format!("Couldn't resolve {host}: {e}"))?,
-                Err(_) => return Err(format!("Looking up {host} took too long")),
-            };
-            let mut last = format!("{host} has no addresses");
-            for address in addresses {
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                if remaining.is_zero() {
-                    break;
-                }
-                match TcpStream::connect_timeout(&address, remaining) {
-                    Ok(_) => return Ok(()),
-                    Err(error) => last = error.to_string(),
-                }
-            }
-            Err(last)
-        }
-        WaitTarget::Url { url } => http_probe(url, timeout),
-    }
-}
-
-fn is_loopback_url(url: &str) -> bool {
-    let Ok(parsed) = reqwest::Url::parse(url) else {
-        return false;
-    };
-    let Some(host) = parsed.host_str() else {
-        return false;
-    };
-    let host = host.trim_start_matches('[').trim_end_matches(']');
-    match host.parse::<std::net::IpAddr>() {
-        Ok(ip) => ip.is_loopback(),
-        Err(_) => {
-            host.eq_ignore_ascii_case("localhost")
-                || host.to_ascii_lowercase().ends_with(".localhost")
-        }
-    }
-}
-
-fn error_chain(error: &dyn std::error::Error) -> String {
-    let mut message = error.to_string();
-    let mut source = error.source();
-    while let Some(inner) = source {
-        message.push_str(": ");
-        message.push_str(&inner.to_string());
-        source = inner.source();
-    }
-    message
-}
-
-/// GET the URL; any 2xx (after redirects) means ready. Local dev servers often
-/// use self-signed certificates, so loopback hosts skip certificate checks.
-fn http_probe(url: &str, timeout: Duration) -> Result<(), String> {
-    let url = url.to_string();
-    // reqwest's blocking client must not run inside the async runtime's context.
-    std::thread::spawn(move || {
-        if rustls::crypto::CryptoProvider::get_default().is_none() {
-            let _ = rustls::crypto::ring::default_provider().install_default();
-        }
-        let loopback = is_loopback_url(&url);
-        // The certificate exemption is only for loopback, so it must not follow a redirect elsewhere.
-        let redirects = if loopback {
-            reqwest::redirect::Policy::custom(|attempt| {
-                if attempt.previous().len() >= 10 {
-                    attempt.error("too many redirects")
-                } else if is_loopback_url(attempt.url().as_str()) {
-                    attempt.follow()
-                } else {
-                    attempt.error("a localhost check can't redirect to another host")
-                }
-            })
-        } else {
-            reqwest::redirect::Policy::limited(10)
-        };
-        let client = reqwest::blocking::Client::builder()
-            .timeout(timeout)
-            .redirect(redirects)
-            .tls_danger_accept_invalid_certs(loopback)
-            .build()
-            .map_err(|error| error_chain(&error))?;
-        let response = client
-            .get(&url)
-            .send()
-            .map_err(|error| error_chain(&error))?;
-        if response.status().is_success() {
-            Ok(())
-        } else {
-            Err(format!("HTTP {}", response.status()))
-        }
-    })
-    .join()
-    .map_err(|_| "The URL check stopped unexpectedly.".to_string())?
-}
-
 // ---------------------------------------------------------------------------
 // Entry points
 
@@ -1440,6 +1268,7 @@ pub fn get_automation_run_status(
 
 #[cfg(test)]
 mod tests {
+    use snipsy_core::probe::is_loopback_url;
     use super::*;
     use std::collections::VecDeque;
 
