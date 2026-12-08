@@ -9,6 +9,10 @@ const shouldStartApp = process.env.SNIPSY_AUDITAUR_DRILL_START_APP === "1";
 // "cli" runs only the CLI drill; empty runs everything.
 const drillOnly = process.env.SNIPSY_AUDITAUR_DRILL_ONLY ?? "";
 const timeoutSeconds = process.env.SNIPSY_AUDITAUR_TIMEOUT_SECONDS ?? "120";
+// Pin attach mode to one app process when several Snipsy instances are running.
+const appSelector = process.env.SNIPSY_AUDITAUR_DRILL_APP_PID
+  ? ["--pid", process.env.SNIPSY_AUDITAUR_DRILL_APP_PID]
+  : ["--active"];
 const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
 const reportDir = resolve(process.env.SNIPSY_AUDITAUR_DRILL_REPORT_DIR ?? "target/auditaur-drills");
 const fixtureVideoPath = resolve("tests/fixtures/videos/smoke-1080p.mp4");
@@ -141,7 +145,7 @@ function waitForAuditaurReady() {
       "debug",
       "--app",
       appName,
-      "--active",
+      ...appSelector,
       "--require-frontend",
       "--require-drive-bridge",
       "--json",
@@ -173,7 +177,7 @@ function waitForAuditaurReady() {
 function drive(command, args = [], options = {}) {
   const targetArgs = activeSessionId
     ? ["--session-id", activeSessionId]
-    : ["--app", appName, "--active"];
+    : ["--app", appName, ...appSelector];
   const bridgeTargetArgs = options.bridgeTarget === false
     ? []
     : ["--target", "auditaur-bridge"];
@@ -1635,7 +1639,7 @@ const readinessArgs = [
   "debug",
   "--app",
   appName,
-  "--active",
+  ...appSelector,
   "--require-frontend",
   "--require-drive-bridge",
   "--json",
