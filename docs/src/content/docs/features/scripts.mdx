@@ -56,6 +56,8 @@ Reordering counts as an unsaved change. Moving something back where it started c
 
 Program, arguments and working folder accept `{{var:name}}` tokens.
 
+On Windows, console programs (for example `node`, `python`, `cmd.exe` or `powershell.exe`) start hidden, with no console window and no input. That suits dev servers you then wait for with **Wait for**. To show a terminal to the audience, launch Windows Terminal instead: Program `wt.exe`, with arguments such as `-d`, `C:\path\to\repo`.
+
 ### Reviewing launches
 
 An automation is a file, and anyone can put a program in it. Before Snipsy runs a set of launches for the first time on your machine, it shows what will run: program, arguments, working folder and whether it skips when already running.
