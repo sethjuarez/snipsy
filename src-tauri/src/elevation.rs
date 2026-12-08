@@ -40,7 +40,12 @@ pub fn relaunch_as_admin(auditaur_trace_context: Option<IpcTraceContext>) -> Res
 
         let verb = to_wide(OsStr::new("runas"));
         let file = to_wide(exe.as_os_str());
-        let params = to_wide(OsStr::new("--elevated"));
+        // The elevated copy waits for this process to exit so it isn't rejected as a second instance.
+        let params = to_wide(OsStr::new(&format!(
+            "--elevated {}{}",
+            crate::single_instance::ELEVATED_FROM_ARG,
+            std::process::id()
+        )));
 
         unsafe {
             let result = ShellExecuteW(

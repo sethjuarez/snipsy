@@ -313,3 +313,7 @@ The automation engine runs entirely on the Rust backend:
 - Video features need no external tools; FFmpeg is not required.
 - Global hotkey registration uses platform-native APIs (abstracted by Tauri/`global-hotkey`).
 - Project folders are plain files on disk — fully portable across operating systems.
+
+### Single Instance
+
+Only one Snipsy runs per desktop session (`tauri-plugin-single-instance`); launching it again focuses the running window instead. Dev builds share the installed app's identifier, so close the running Snipsy (installed or another worktree) before `npm run tauri dev` or the drills with `SNIPSY_AUDITAUR_DRILL_START_APP=1`.

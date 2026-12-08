@@ -13,6 +13,7 @@ mod models;
 mod playback;
 mod project_archive;
 mod scripting;
+mod single_instance;
 mod snippet_text;
 mod stream_deck;
 mod stream_deck_control;
@@ -24,11 +25,17 @@ mod video_meta;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 pub fn run() {
+    single_instance::guard_before_start();
+
     tracing_subscriber::registry()
         .with(tauri_plugin_auditaur::tracing_layer())
         .init();
 
     tauri::Builder::default()
+        // Must stay first: a second Snipsy exits here, before anything below binds or writes.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            single_instance::focus_existing_instance(app)
+        }))
         .manage(demo::AppState::default())
         .plugin(
             tauri_plugin_auditaur::Builder::new()
