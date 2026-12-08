@@ -5371,7 +5371,7 @@ checksum = "67b1b7a3b5fe4f1376887184045fcf45c69e92af734b7aaddc05fb777b6fbd03"
 
 [[package]]
 name = "snipsy"
-version = "0.28.0"
+version = "0.28.1"
 dependencies = [
  "active-win-pos-rs",
  "arboard",
@@ -5407,7 +5407,7 @@ dependencies = [
 
 [[package]]
 name = "snipsy-cli"
-version = "0.28.0"
+version = "0.28.1"
 dependencies = [
  "clap",
  "serde",
@@ -5418,7 +5418,7 @@ dependencies = [
 
 [[package]]
 name = "snipsy-core"
-version = "0.28.0"
+version = "0.28.1"
 dependencies = [
  "chrono",
  "fastrand",
