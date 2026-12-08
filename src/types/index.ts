@@ -5,8 +5,6 @@ export interface Project {
   variables?: ProjectVariable[];
   /** Token grammar version the project was written for. */
   tokenGrammar?: number;
-  /** Automations the Prepare button runs, in order. */
-  prepareAutomationIds?: string[];
 }
 
 export interface ProjectVariable {
@@ -203,7 +201,6 @@ export interface WaitForContribution {
   timeoutMs?: number;
 }
 
-export type RunKind = "automation" | "prepare";
 export type RunSource = "app" | "hotkey" | "streamDeck";
 export type RunStatus = "succeeded" | "failed" | "cancelled" | "reviewRequired";
 export type StepStatus =
@@ -215,8 +212,6 @@ export type StepStatus =
   | "cancelled";
 
 export interface RunStepResult {
-  automationId: string;
-  automationTitle: string;
   label: string;
   kind: AutomationContributionKind;
   status: StepStatus;
@@ -225,7 +220,6 @@ export interface RunStepResult {
 
 /** A program a run will launch, exactly as it will start. */
 export interface ReviewLaunch {
-  automationTitle: string;
   label: string;
   program: string;
   args: string[];
@@ -235,14 +229,12 @@ export interface ReviewLaunch {
 
 export interface ReviewRequest {
   reviewId: string;
-  kind: RunKind;
   title: string;
   launches: ReviewLaunch[];
 }
 
 export interface RunResult {
   runId?: string;
-  kind: RunKind;
   title: string;
   source: RunSource;
   status: RunStatus;
@@ -253,12 +245,9 @@ export interface RunResult {
 
 export interface RunProgress {
   runId: string;
-  kind: RunKind;
   title: string;
   stepIndex: number;
   stepCount: number;
-  automationIndex: number;
-  automationCount: number;
   step: RunStepResult;
 }
 

@@ -51,8 +51,6 @@ interface ProjectState {
   projectDescription: string | null;
   projectVariables: ProjectVariable[];
   projectTokenGrammar: number | null;
-  /** Automations the Prepare button runs, in order. */
-  prepareAutomationIds: string[];
   textSnippets: TextSnippet[];
   videoSnippets: VideoSnippet[];
   automations: Script[];
@@ -69,8 +67,6 @@ interface ProjectState {
   updateProject: (name: string, description: string) => Promise<void>;
   /** Replace the project's `{{var:name}}` values. */
   setProjectVariables: (variables: ProjectVariable[]) => Promise<void>;
-  /** Replace the ordered Prepare list. */
-  setPrepareAutomationIds: (ids: string[]) => Promise<void>;
   closeProject: () => void;
   autoOpenLastProject: () => Promise<boolean>;
   loadRecentProjects: () => void;
@@ -108,7 +104,6 @@ function applyProjectData(
     projectDescription: data.project.description,
     projectVariables: data.project.variables ?? [],
     projectTokenGrammar: data.project.tokenGrammar ?? null,
-    prepareAutomationIds: data.project.prepareAutomationIds ?? [],
     textSnippets: data.textSnippets,
     videoSnippets: data.videoSnippets,
   });
@@ -177,16 +172,12 @@ function queueDemoHotkeySync(task: () => Promise<void>): Promise<void> {
   return demoHotkeySync;
 }
 
-/** Prepare list saves run one at a time, in the order they were made. */
-let prepareSaves: Promise<unknown> = Promise.resolve();
-
 export const useProjectStore = create<ProjectState>((set, get) => ({
   projectPath: null,
   projectName: null,
   projectDescription: null,
   projectVariables: [],
   projectTokenGrammar: null,
-  prepareAutomationIds: [],
   textSnippets: [],
   videoSnippets: [],
   automations: [],
@@ -236,24 +227,6 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     set({ projectVariables: project.variables ?? [] });
   },
 
-  setPrepareAutomationIds: async (ids) => {
-    const path = get().projectPath;
-    if (!path) throw new Error("No project is open.");
-    // Show the change right away so quick successive edits build on it, and save in order.
-    const previous = get().prepareAutomationIds;
-    set({ prepareAutomationIds: ids });
-    const save = prepareSaves.then(() => backend.savePrepareAutomations(path, ids));
-    prepareSaves = save.catch(() => undefined);
-    const current = () => get().projectPath === path && get().prepareAutomationIds === ids;
-    try {
-      const project = await save;
-      if (current()) set({ prepareAutomationIds: project.prepareAutomationIds ?? [] });
-    } catch (error) {
-      if (current()) set({ prepareAutomationIds: previous });
-      throw error;
-    }
-  },
-
   closeProject: () => {
     void publishStreamDeckActiveProject(null);
     if (get().demoMode) {
@@ -265,7 +238,6 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       projectDescription: null,
       projectVariables: [],
       projectTokenGrammar: null,
-      prepareAutomationIds: [],
       textSnippets: [],
       videoSnippets: [],
       automations: [],
@@ -342,8 +314,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     if (projectPath) {
       await backend.deleteAutomation(projectPath, id);
     }
-    // The backend also drops the automation from the Prepare list.
-    set({ automations: automations.filter((s) => s.id !== id), prepareAutomationIds: get().prepareAutomationIds.filter((existing) => existing !== id) });
+    set({ automations: automations.filter((s) => s.id !== id) });
     await get().syncDemoHotkeys();
   },
 

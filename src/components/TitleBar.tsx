@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type CSSProperties, type MouseEvent } from "react";
 import { useTheme } from "../hooks/useTheme";
-import { Minus, Square, Copy, X, Moon, Sun, Play, CircleStop, ShieldAlert, Settings, Rocket, Loader2 } from "lucide-react";
+import { Minus, Square, Copy, X, Moon, Sun, Play, CircleStop, ShieldAlert, Settings, Loader2 } from "lucide-react";
 import KeepAwakeToggle from "./KeepAwakeToggle";
 import { getBackend } from "../services";
 import { isMacPlatform, traySurfaceName } from "../utils/platform";
@@ -13,13 +13,7 @@ interface TitleBarProps {
   onToggleDemo: () => void;
   /** Opens Settings, optionally at a section; the gear is hidden when omitted. */
   onOpenSettings?: (section?: "permissions") => void;
-  /** Prepare runs setup automations; Start never runs it. */
-  prepare?: {
-    onPrepare: () => void;
-    disabledReason: string | null;
-    lastCompletedAt: string | null;
-  };
-  /** Shown while any automation or Prepare runs, from the app, a hotkey or Stream Deck. */
+  /** Shown while any automation runs, from the app, a hotkey or Stream Deck. */
   activeRun?: {
     label: string;
     onCancel: () => void;
@@ -31,7 +25,7 @@ function isInteractiveTitlebarTarget(target: EventTarget | null) {
   return Boolean(target.closest("button, a, input, select, textarea, [role='button'], [data-titlebar-interactive='true']"));
 }
 
-function TitleBar({ projectName, demoMode, onToggleDemo, onOpenSettings, prepare, activeRun }: TitleBarProps) {
+function TitleBar({ projectName, demoMode, onToggleDemo, onOpenSettings, activeRun }: TitleBarProps) {
   const { theme, toggleTheme } = useTheme();
   const isMac = isMacPlatform();
   const [maximized, setMaximized] = useState(false);
@@ -161,23 +155,6 @@ function TitleBar({ projectName, demoMode, onToggleDemo, onOpenSettings, prepare
                 Cancel
               </button>
             </span>
-          )}
-          {projectName && prepare && (
-            <button
-              onClick={prepare.onPrepare}
-              disabled={prepare.disabledReason !== null}
-              className="inline-flex items-center justify-center gap-1.5 rounded-md px-2 font-medium transition-colors hover:bg-[var(--color-surface-inset)] disabled:opacity-40 disabled:hover:bg-transparent"
-              data-testid="prepare-button"
-              title={prepare.disabledReason
-                ?? (prepare.lastCompletedAt
-                  ? `Run setup automations. Setup last completed ${new Date(prepare.lastCompletedAt).toLocaleString()}.`
-                  : "Run setup automations: launch apps, wait for servers and open sites.")}
-              aria-label="Prepare"
-              style={{ ...titlebarButtonStyle, color: "var(--color-accent)", fontSize: "var(--font-size-sm)" }}
-            >
-              <Rocket size={12} aria-hidden="true" />
-              <span>Prepare</span>
-            </button>
           )}
           {/* Demo mode toggle — labeled so the main action is obvious */}
           {projectName && (

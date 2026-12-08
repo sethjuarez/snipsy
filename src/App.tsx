@@ -33,7 +33,6 @@ import type { SettingsSectionId } from "./utils/settings";
 import { DemoPreflightPanel, DemoStartDialog } from "./components/DemoPreflight";
 import AutomationReviewDialog from "./components/AutomationReviewDialog";
 import { useAutomationRuns } from "./hooks/useAutomationRuns";
-import { prepareDisabledReason } from "./utils/automationRuns";
 import { computePreflight, liveArmedCount, shouldConfirmDemoStart } from "./utils/preflight";
 import { getBackend } from "./services";
 import { describeArchive, exportOpenProject } from "./utils/projectArchive";
@@ -79,8 +78,6 @@ function App() {
   const automations = useProjectStore((s) => s.automations);
   const saveAutomation = useProjectStore((s) => s.saveAutomation);
   const deleteAutomationFromStore = useProjectStore((s) => s.deleteAutomation);
-  const prepareAutomationIds = useProjectStore((s) => s.prepareAutomationIds);
-  const setPrepareAutomationIds = useProjectStore((s) => s.setPrepareAutomationIds);
   const demoMode = useProjectStore((s) => s.demoMode);
   const enterDemoMode = useProjectStore((s) => s.enterDemoMode);
   const exitDemoMode = useProjectStore((s) => s.exitDemoMode);
@@ -516,22 +513,16 @@ function App() {
   const runs = useAutomationRuns({
     projectPath,
     automations,
-    prepareIds: prepareAutomationIds,
-    variables: projectVariables,
     showToast,
     onAutomationResult: recordAutomationRun,
   });
   const handleRunScript = runs.startAutomation;
   const runningScriptId = runs.activeRun?.scriptId ?? null;
-  const prepareDisabled = prepareDisabledReason({ demoMode, running: runs.running, prepareCount: prepareAutomationIds.length });
   const activeRunLabel = runs.activeRun
     ? runs.activeRun.progress
       ? `${runs.activeRun.title}: ${runs.activeRun.progress.stepIndex + 1}/${runs.activeRun.progress.stepCount} ${runs.activeRun.progress.step.label}`
       : `Running ${runs.activeRun.title}…`
     : null;
-  const savePrepareList = useCallback((ids: string[]) => {
-    setPrepareAutomationIds(ids).catch((error) => showToast("Couldn't update Prepare", String(error), "error"));
-  }, [setPrepareAutomationIds, showToast]);
 
   const startDemo = () => {
     enterDemoMode().catch((error) => showToast("Couldn't start the demo", String(error), "error", "demo-start"));
@@ -590,7 +581,6 @@ function App() {
         demoMode={demoMode}
         onToggleDemo={handleToggleDemo}
         onOpenSettings={openSettings}
-        prepare={{ onPrepare: () => void runs.startPrepare(), disabledReason: prepareDisabled, lastCompletedAt: runs.lastPrepareAt }}
         activeRun={activeRunLabel ? { label: activeRunLabel, onCancel: runs.cancelRun } : null}
       />
 
@@ -829,9 +819,6 @@ function App() {
                     runningScriptId={runningScriptId}
                     runHistory={automationRunHistory}
                     hotkeyOwners={hotkeyOwners}
-                    prepareIds={prepareAutomationIds}
-                    onPrepareChange={savePrepareList}
-                    lastPrepareAt={runs.lastPrepareAt}
                   />
                 )}
               </>

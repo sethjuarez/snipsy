@@ -402,58 +402,42 @@ export class MockBackendService implements BackendService {
 
   async deleteAutomation(_projectPath: string, id: string): Promise<void> {
     this._automations = this._automations.filter((s) => s.id !== id);
-    const prepare = this.data.project.prepareAutomationIds?.filter((existing) => existing !== id);
-    this.data.project.prepareAutomationIds = prepare?.length ? prepare : undefined;
   }
 
   // Runs are simulated: nothing launches, opens or connects in test mode.
   private _trustedReviews = new Set<string>();
-  private _pendingReview: { reviewId: string; key: string; scripts: Script[]; kind: "automation" | "prepare" } | null = null;
+  private _pendingReview: { reviewId: string; key: string; script: Script } | null = null;
   private _progressHandlers = new Set<(progress: RunProgress) => void>();
   private _finishedHandlers = new Set<(result: RunResult) => void>();
 
-  private simulateRun(kind: "automation" | "prepare", scripts: Script[]): RunResult {
-    const title = kind === "prepare" ? "Prepare" : (scripts[0]?.title ?? "Automation");
+  private simulateRun(script: Script): RunResult {
+    const title = script.title;
     const runId = crypto.randomUUID();
     const steps: RunStepResult[] = [];
     const opened = new Set<string>();
-    for (const script of scripts) {
-      for (const group of script.contributionGroups ?? []) {
-        for (const contribution of group.contributions) {
-          const label = contribution.title?.trim()
-            || (contribution.kind === "openSite" ? contribution.url
-              : contribution.kind === "launchApp" ? `Launch ${contribution.path}`
-              : `Wait for ${contribution.target === "url" ? contribution.url : `port ${contribution.host || "localhost"}:${contribution.port}`}`);
-          const duplicate = contribution.kind === "openSite" && opened.has(contribution.url.trim());
-          if (contribution.kind === "openSite") opened.add(contribution.url.trim());
-          steps.push({
-            automationId: script.id,
-            automationTitle: script.title,
-            label,
-            kind: contribution.kind,
-            status: duplicate ? "skipped" : "succeeded",
-            detail: duplicate ? "Already opened in this run." : undefined,
-          });
-        }
+    for (const group of script.contributionGroups ?? []) {
+      for (const contribution of group.contributions) {
+        const label = contribution.title?.trim()
+          || (contribution.kind === "openSite" ? contribution.url
+            : contribution.kind === "launchApp" ? `Launch ${contribution.path}`
+            : `Wait for ${contribution.target === "url" ? contribution.url : `port ${contribution.host || "localhost"}:${contribution.port}`}`);
+        const duplicate = contribution.kind === "openSite" && opened.has(contribution.url.trim());
+        if (contribution.kind === "openSite") opened.add(contribution.url.trim());
+        steps.push({
+          label,
+          kind: contribution.kind,
+          status: duplicate ? "skipped" : "succeeded",
+          detail: duplicate ? "Already opened in this run." : undefined,
+        });
       }
     }
     steps.forEach((step, stepIndex) => {
       for (const handler of this._progressHandlers) {
-        handler({
-          runId,
-          kind,
-          title,
-          stepIndex,
-          stepCount: steps.length,
-          automationIndex: Math.max(0, scripts.findIndex((s) => s.id === step.automationId)),
-          automationCount: scripts.length,
-          step,
-        });
+        handler({ runId, title, stepIndex, stepCount: steps.length, step });
       }
     });
     const result: RunResult = {
       runId,
-      kind,
       title,
       source: "app",
       status: "succeeded",
@@ -464,59 +448,37 @@ export class MockBackendService implements BackendService {
     return result;
   }
 
-  private startRun(kind: "automation" | "prepare", scripts: Script[]): RunResult {
-    const launches = scripts.flatMap((script) =>
-      (script.contributionGroups ?? []).flatMap((group) =>
-        group.contributions.flatMap((contribution) =>
-          contribution.kind === "launchApp"
-            ? [{
-                automationTitle: script.title,
-                label: contribution.title?.trim() || `Launch ${contribution.path}`,
-                program: contribution.path,
-                args: contribution.args ?? [],
-                workingDir: contribution.workingDir || "(project folder)",
-                skipIfRunning: contribution.skipIfRunning ?? false,
-              }]
-            : [],
-        ),
+  async runAutomation(_projectPath: string, scriptId: string): Promise<RunResult> {
+    const found = this._automations.find((s) => s.id === scriptId);
+    if (!found) throw new Error("Failed to read automation: not found");
+    const script = structuredClone(found);
+    const launches = (script.contributionGroups ?? []).flatMap((group) =>
+      group.contributions.flatMap((contribution) =>
+        contribution.kind === "launchApp"
+          ? [{
+              label: contribution.title?.trim() || `Launch ${contribution.path}`,
+              program: contribution.path,
+              args: contribution.args ?? [],
+              workingDir: contribution.workingDir || "(project folder)",
+              skipIfRunning: contribution.skipIfRunning ?? false,
+            }]
+          : [],
       ),
     );
-    const key = JSON.stringify(launches.map(({ automationTitle: _a, label: _l, ...spec }) => spec));
-    const title = kind === "prepare" ? "Prepare" : (scripts[0]?.title ?? "Automation");
+    const key = JSON.stringify(launches.map(({ label: _l, ...spec }) => spec));
     if (launches.length && !this._trustedReviews.has(key)) {
       const reviewId = crypto.randomUUID();
-      this._pendingReview = { reviewId, key, scripts, kind };
+      this._pendingReview = { reviewId, key, script };
       return {
-        kind,
-        title,
+        title: script.title,
         source: "app",
         status: "reviewRequired",
         message: "Review the programs this run launches.",
         steps: [],
-        review: { reviewId, kind, title, launches },
+        review: { reviewId, title: script.title, launches },
       };
     }
-    return this.simulateRun(kind, scripts);
-  }
-
-  async runAutomation(_projectPath: string, scriptId: string): Promise<RunResult> {
-    const script = this._automations.find((s) => s.id === scriptId);
-    if (!script) throw new Error("Failed to read automation: not found");
-    return this.startRun("automation", [structuredClone(script)]);
-  }
-
-  async runPrepare(_projectPath: string): Promise<RunResult> {
-    if (this._demoMode) throw new Error("Prepare is off during a live demo. Stop the demo first.");
-    const ids = this.data.project.prepareAutomationIds ?? [];
-    if (!ids.length) {
-      throw new Error("Prepare has no automations yet. Turn on \u201cInclude in Prepare\u201d for an automation in Setup \u2192 Automations.");
-    }
-    const scripts = ids.map((id) => {
-      const script = this._automations.find((s) => s.id === id);
-      if (!script) throw new Error(`Prepare lists an automation that no longer exists (${id}).`);
-      return structuredClone(script);
-    });
-    return this.startRun("prepare", scripts);
+    return this.simulateRun(script);
   }
 
   async approveAutomationReview(reviewId: string, remember: boolean): Promise<RunResult> {
@@ -526,7 +488,7 @@ export class MockBackendService implements BackendService {
       throw new Error("This review has expired. Run it again to review the launches.");
     }
     if (remember) this._trustedReviews.add(pending.key);
-    return this.simulateRun(pending.kind, pending.scripts);
+    return this.simulateRun(pending.script);
   }
 
   async dismissAutomationReview(reviewId: string): Promise<void> {
@@ -535,15 +497,6 @@ export class MockBackendService implements BackendService {
 
   async cancelAutomationRun(): Promise<boolean> {
     return false;
-  }
-
-  async savePrepareAutomations(_projectPath: string, ids: string[]): Promise<Project> {
-    const cleaned = ids.map((id) => id.trim()).filter(Boolean);
-    if (new Set(cleaned).size !== cleaned.length) throw new Error("Prepare lists an automation twice.");
-    const missing = cleaned.find((id) => !this._automations.some((s) => s.id === id));
-    if (missing) throw new Error(`Automation "${missing}" doesn't exist in this project.`);
-    this.data.project = { ...this.data.project, prepareAutomationIds: cleaned.length ? cleaned : undefined };
-    return structuredClone(this.data.project);
   }
 
   async onAutomationProgress(handler: (progress: RunProgress) => void): Promise<() => void> {

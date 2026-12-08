@@ -202,10 +202,6 @@ export class TauriBackendService implements BackendService {
     return invoke("run_automation", { projectPath, scriptId });
   }
 
-  async runPrepare(projectPath: string): Promise<RunResult> {
-    return invoke("run_prepare", { projectPath });
-  }
-
   async approveAutomationReview(reviewId: string, remember: boolean): Promise<RunResult> {
     return invoke("approve_automation_review", { reviewId, remember });
   }
@@ -216,10 +212,6 @@ export class TauriBackendService implements BackendService {
 
   async cancelAutomationRun(): Promise<boolean> {
     return invoke("cancel_automation_run");
-  }
-
-  async savePrepareAutomations(projectPath: string, ids: string[]): Promise<Project> {
-    return invoke("save_prepare_automations", { path: projectPath, ids });
   }
 
   async onAutomationProgress(handler: (progress: RunProgress) => void): Promise<() => void> {

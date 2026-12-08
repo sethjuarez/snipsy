@@ -6,7 +6,6 @@ const backend = vi.hoisted(() => ({
   openProject: vi.fn(),
   saveProject: vi.fn(),
   saveProjectVariables: vi.fn(),
-  savePrepareAutomations: vi.fn(),
   saveTextSnippets: vi.fn(),
   saveVideoSnippets: vi.fn(),
   loadAutomations: vi.fn(),
@@ -101,47 +100,6 @@ describe("project variables", () => {
 
     useProjectStore.getState().closeProject();
     expect(useProjectStore.getState().projectVariables).toEqual([]);
-  });
-});
-
-describe("Prepare list", () => {
-  const open = async () => {
-    backend.openProject.mockResolvedValue({
-      project: { name: "P", description: "", prepareAutomationIds: ["a"] },
-      textSnippets: [],
-      videoSnippets: [],
-    });
-    await useProjectStore.getState().openProject("C:/project");
-  };
-
-  it("applies quick successive edits in order without losing one", async () => {
-    await open();
-    const pending: ((ids: string[]) => void)[] = [];
-    backend.savePrepareAutomations.mockImplementation((_path: string, ids: string[]) =>
-      new Promise((resolve) => pending.push(() => resolve({ name: "P", description: "", prepareAutomationIds: ids }))));
-
-    const first = useProjectStore.getState().setPrepareAutomationIds(["a", "b"]);
-    expect(useProjectStore.getState().prepareAutomationIds).toEqual(["a", "b"]);
-    const second = useProjectStore.getState().setPrepareAutomationIds([...useProjectStore.getState().prepareAutomationIds, "c"]);
-    expect(useProjectStore.getState().prepareAutomationIds).toEqual(["a", "b", "c"]);
-
-    await vi.waitFor(() => expect(pending).toHaveLength(1));
-    pending[0]([]);
-    await first;
-    // The older save finishing doesn't undo the newer edit, and saves run one at a time.
-    expect(useProjectStore.getState().prepareAutomationIds).toEqual(["a", "b", "c"]);
-    await vi.waitFor(() => expect(pending).toHaveLength(2));
-    pending[1]([]);
-    await second;
-    expect(backend.savePrepareAutomations.mock.calls.map((call) => call[1])).toEqual([["a", "b"], ["a", "b", "c"]]);
-    expect(useProjectStore.getState().prepareAutomationIds).toEqual(["a", "b", "c"]);
-  });
-
-  it("restores the previous list when a save fails", async () => {
-    await open();
-    backend.savePrepareAutomations.mockRejectedValue(new Error("disk full"));
-    await expect(useProjectStore.getState().setPrepareAutomationIds([])).rejects.toThrow("disk full");
-    expect(useProjectStore.getState().prepareAutomationIds).toEqual(["a"]);
   });
 });
 

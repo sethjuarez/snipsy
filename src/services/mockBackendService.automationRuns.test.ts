@@ -63,29 +63,15 @@ describe("MockBackendService automation runs", () => {
     await expect(backend.approveAutomationReview(review.reviewId, true)).rejects.toThrow(/expired/);
   });
 
-  it("runs the Prepare list in order and refuses during a demo or when empty", async () => {
-    const backend = await backendWith(launcher, site);
-    await expect(backend.runPrepare("/p")).rejects.toThrow(/no automations/);
-
-    await backend.savePrepareAutomations("/p", ["site"]);
+  it("reports progress for each step and the finished result", async () => {
+    const backend = await backendWith(site);
     const progress: string[] = [];
+    const finished: string[] = [];
     await backend.onAutomationProgress((event) => progress.push(event.step.label));
-    const result = await backend.runPrepare("/p");
-    expect(result).toMatchObject({ kind: "prepare", status: "succeeded" });
+    await backend.onAutomationFinished((result) => finished.push(result.status));
+    const result = await backend.runAutomation("/p", "site");
+    expect(result).toMatchObject({ title: "Docs", status: "succeeded" });
     expect(progress).toEqual(["https://docs.test"]);
-
-    await backend.enterDemoMode([]);
-    await expect(backend.runPrepare("/p")).rejects.toThrow(/live demo/);
-  });
-
-  it("validates the Prepare list and prunes deleted automations", async () => {
-    const backend = await backendWith(launcher, site);
-    await expect(backend.savePrepareAutomations("/p", ["site", "site"])).rejects.toThrow(/twice/);
-    await expect(backend.savePrepareAutomations("/p", ["missing"])).rejects.toThrow(/doesn't exist/);
-
-    const saved = await backend.savePrepareAutomations("/p", ["site", "launcher"]);
-    expect(saved.prepareAutomationIds).toEqual(["site", "launcher"]);
-    await backend.deleteAutomation("/p", "site");
-    expect((await backend.openProject("/p")).project.prepareAutomationIds).toEqual(["launcher"]);
+    expect(finished).toEqual(["succeeded"]);
   });
 });

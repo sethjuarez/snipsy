@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getBackend } from "../services";
-import type { ProjectVariable, ReviewRequest, RunKind, RunProgress, RunResult, Script } from "../types";
-import { prepareFingerprint, readLastPrepare, recordLastPrepare, runResultToast } from "../utils/automationRuns";
+import type { ReviewRequest, RunProgress, RunResult, Script } from "../types";
+import { runResultToast } from "../utils/automationRuns";
 
 export interface ActiveRun {
-  kind: RunKind;
   title: string;
   scriptId?: string;
   progress?: RunProgress;
@@ -13,28 +12,18 @@ export interface ActiveRun {
 interface Options {
   projectPath: string | null;
   automations: Script[];
-  prepareIds: string[];
-  variables?: ProjectVariable[];
   showToast: (title: string, detail?: string, tone?: "success" | "error" | "warning" | "info") => void;
-  /** Called with every automation (not Prepare) result started from the app. */
+  /** Called with every automation result started from the app. */
   onAutomationResult?: (scriptId: string, result: RunResult | Error) => void;
 }
 
-const NO_VARIABLES: ProjectVariable[] = [];
-
-/** Runs automations and Prepare from the app, and follows runs started by hotkeys or Stream Deck. */
-export function useAutomationRuns({ projectPath, automations, prepareIds, variables = NO_VARIABLES, showToast, onAutomationResult }: Options) {
+/** Runs automations from the app, and follows runs started by hotkeys or Stream Deck. */
+export function useAutomationRuns({ projectPath, automations, showToast, onAutomationResult }: Options) {
   const backend = getBackend();
   const [appRun, setAppRun] = useState<ActiveRun | null>(null);
   const [liveProgress, setLiveProgress] = useState<RunProgress | null>(null);
   const [review, setReview] = useState<{ request: ReviewRequest; scriptId?: string } | null>(null);
-  const fingerprint = useMemo(() => prepareFingerprint(prepareIds, automations, variables), [prepareIds, automations, variables]);
-  const [lastPrepareAt, setLastPrepareAt] = useState<string | null>(null);
   const appRunIds = useRef(new Set<string>());
-
-  useEffect(() => {
-    setLastPrepareAt(projectPath ? readLastPrepare(projectPath, fingerprint) : null);
-  }, [projectPath, fingerprint]);
 
   useEffect(() => {
     let disposed = false;
@@ -65,13 +54,8 @@ export function useAutomationRuns({ projectPath, automations, prepareIds, variab
     }
     const toast = runResultToast(result);
     showToast(toast.title, toast.detail, toast.tone);
-    if (result.kind === "prepare" && result.status === "succeeded" && projectPath) {
-      const completedAt = new Date().toISOString();
-      recordLastPrepare(projectPath, fingerprint, completedAt);
-      setLastPrepareAt(completedAt);
-    }
     if (scriptId) onAutomationResult?.(scriptId, result);
-  }, [fingerprint, onAutomationResult, projectPath, showToast]);
+  }, [onAutomationResult, showToast]);
 
   const track = useCallback(async (run: ActiveRun, call: () => Promise<RunResult>) => {
     setAppRun(run);
@@ -79,7 +63,7 @@ export function useAutomationRuns({ projectPath, automations, prepareIds, variab
       handleResult(await call(), run.scriptId);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      showToast(`${run.kind === "prepare" ? "Prepare" : "Automation"} failed`, message, "error");
+      showToast("Automation failed", message, "error");
       if (run.scriptId) onAutomationResult?.(run.scriptId, new Error(message));
     } finally {
       setAppRun(null);
@@ -89,20 +73,15 @@ export function useAutomationRuns({ projectPath, automations, prepareIds, variab
   const startAutomation = useCallback((scriptId: string) => {
     if (!projectPath) return Promise.resolve();
     const title = automations.find((script) => script.id === scriptId)?.title ?? "Automation";
-    return track({ kind: "automation", title, scriptId }, () => backend.runAutomation(projectPath, scriptId));
+    return track({ title, scriptId }, () => backend.runAutomation(projectPath, scriptId));
   }, [automations, backend, projectPath, track]);
-
-  const startPrepare = useCallback(() => {
-    if (!projectPath) return Promise.resolve();
-    return track({ kind: "prepare", title: "Prepare" }, () => backend.runPrepare(projectPath));
-  }, [backend, projectPath, track]);
 
   const approveReview = useCallback((remember: boolean) => {
     const pending = review;
     if (!pending) return Promise.resolve();
     setReview(null);
     return track(
-      { kind: pending.request.kind, title: pending.request.title, scriptId: pending.scriptId },
+      { title: pending.request.title, scriptId: pending.scriptId },
       () => backend.approveAutomationReview(pending.request.reviewId, remember),
     );
   }, [backend, review, track]);
@@ -120,16 +99,14 @@ export function useAutomationRuns({ projectPath, automations, prepareIds, variab
   const activeRun: ActiveRun | null = appRun
     ? { ...appRun, progress: liveProgress ?? undefined }
     : liveProgress
-      ? { kind: liveProgress.kind, title: liveProgress.title, progress: liveProgress }
+      ? { title: liveProgress.title, progress: liveProgress }
       : null;
 
   return {
     activeRun,
     running: activeRun !== null,
     review: review?.request ?? null,
-    lastPrepareAt,
     startAutomation,
-    startPrepare,
     approveReview,
     dismissReview,
     cancelRun,

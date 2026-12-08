@@ -15,7 +15,7 @@ function AutomationReviewDialog({ review, onRunOnce, onTrust, onCancel }: Automa
     <Dialog title={`Review programs: ${review.title}`} onClose={onCancel} width={640} data-testid="automation-review-dialog">
       <div className="px-4 pb-4 flex flex-col gap-3 overflow-y-auto">
         <p className="text-base" style={{ color: "var(--color-text-secondary)" }}>
-          {review.kind === "prepare" ? "Prepare" : "This automation"} launches {review.launches.length === 1 ? "this program" : "these programs"} on this computer.
+          This automation launches {review.launches.length === 1 ? "this program" : "these programs"} on this computer.
           Only continue if you trust this project.
         </p>
         <ol className="flex flex-col gap-2" data-testid="automation-review-launches">
@@ -26,7 +26,7 @@ function AutomationReviewDialog({ review, onRunOnce, onTrust, onCancel }: Automa
               style={{ backgroundColor: "var(--color-surface-inset)", border: "1px solid var(--color-border-subtle)", color: "var(--color-text)" }}
               data-testid={`automation-review-launch-${index}`}
             >
-              <div className="font-medium">{launch.automationTitle} → {launch.label}</div>
+              <div className="font-medium">{launch.label}</div>
               <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 mt-1">
                 <dt style={{ color: "var(--color-text-secondary)" }}>Program</dt>
                 <dd className="font-mono break-all">{launch.program}</dd>
