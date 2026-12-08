@@ -4,7 +4,7 @@ resolver = "2"
 
 [package]
 name = "snipsy"
-version = "0.28.0"
+version = "0.28.1"
 edition = "2021"
 description = "A demoer's power tool for managing text and video snippets"
 
