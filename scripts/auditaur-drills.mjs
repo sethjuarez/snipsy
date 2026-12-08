@@ -2,6 +2,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
+import { describeRunningSnipsy, findRunningSnipsy } from "./lib/running-snipsy.mjs";
 
 const appName = process.env.SNIPSY_AUDITAUR_APP ?? "snipsy";
 const shouldStartApp = process.env.SNIPSY_AUDITAUR_DRILL_START_APP === "1";
@@ -1487,6 +1488,14 @@ const readinessArgs = [
 ];
 
 if (shouldStartApp) {
+  const running = findRunningSnipsy();
+  if (running.length > 0) {
+    const message = describeRunningSnipsy(running);
+    report.steps.push({ label: "single-instance preflight", status: "failed", message });
+    writeReport();
+    console.error(message);
+    process.exit(1);
+  }
   wrappedAppProcess = start("auditaur", [
     ...readinessArgs,
     "run",
