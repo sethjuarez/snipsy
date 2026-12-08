@@ -23,6 +23,16 @@
           "jsonpath": "$.package.version"
         },
         {
+          "type": "toml",
+          "path": "src-tauri/crates/snipsy-core/Cargo.toml",
+          "jsonpath": "$.package.version"
+        },
+        {
+          "type": "toml",
+          "path": "src-tauri/crates/snipsy-cli/Cargo.toml",
+          "jsonpath": "$.package.version"
+        },
+        {
           "type": "json",
           "path": "src-tauri/tauri.conf.json",
           "jsonpath": "$.version"

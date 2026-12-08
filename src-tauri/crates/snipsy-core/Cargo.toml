@@ -1,6 +1,6 @@
 [package]
 name = "snipsy-core"
-version = "0.27.0"
+version = "0.28.0"
 edition = "2021"
 description = "Snipsy project model, validation and storage shared by the app and the CLI"
 publish = false
