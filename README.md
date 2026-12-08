@@ -118,7 +118,7 @@ my-demo-project/
 ├── project.json          # Project metadata (name, description, settings)
 ├── text-snippets.json    # Array of text snippet definitions
 ├── video-snippets.json   # Array of video snippet definitions
-├── automations/          # Automation definitions (Advanced mode)
+├── automations/          # Automation definitions
 │   ├── setup-build.json
 │   └── deploy-flow.json
 ├── images/               # PNG/JPEG images embedded in text snippets
