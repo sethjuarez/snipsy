@@ -2,7 +2,7 @@
 //! build doesn't know about survive at every level; each changed file is
 //! replaced atomically (temp file, flush, rename).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -43,6 +43,15 @@ impl From<StoreError> for String {
     }
 }
 
+/// A pending change to a binary file in the project (an image or a video),
+/// written by [`RawProject::commit`] alongside the JSON files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AssetChange {
+    /// Copy this file into place.
+    Write(PathBuf),
+    Remove,
+}
+
 /// A JSON file as read: its value, or why it couldn't be read or parsed.
 pub type RawFile = Result<Value, String>;
 
@@ -58,6 +67,8 @@ pub struct RawProject {
     pub automations: Vec<(String, RawFile)>,
     changed: BTreeSet<String>,
     removed: BTreeSet<String>,
+    /// Pending binary file changes, by path relative to the project folder.
+    assets: BTreeMap<String, AssetChange>,
 }
 
 fn read_json(path: &Path, name: &str) -> RawFile {
@@ -104,7 +115,50 @@ impl RawProject {
             automations,
             changed: BTreeSet::new(),
             removed: BTreeSet::new(),
+            assets: BTreeMap::new(),
         })
+    }
+
+    /// A project that doesn't exist on disk yet, as [`create_project`] would
+    /// start it, so a whole project can be built and validated in memory.
+    pub fn empty(dir: &Path) -> Self {
+        let project = Project {
+            token_grammar: Some(TOKEN_GRAMMAR),
+            ..Project::default()
+        };
+        Self {
+            dir: dir.to_path_buf(),
+            project: Ok(serde_json::to_value(project).expect("project")),
+            text_snippets: Ok(Value::Array(Vec::new())),
+            video_snippets: Ok(Value::Array(Vec::new())),
+            automations: Vec::new(),
+            changed: BTreeSet::new(),
+            removed: BTreeSet::new(),
+            assets: BTreeMap::new(),
+        }
+    }
+
+    /// Stages copying `source` to `relative` (e.g. `images/logo.png`) on commit.
+    pub fn put_asset(&mut self, relative: &str, source: PathBuf) {
+        self.assets.insert(relative.into(), AssetChange::Write(source));
+    }
+
+    /// Stages deleting `relative` on commit.
+    pub fn remove_asset(&mut self, relative: &str) {
+        self.assets.insert(relative.into(), AssetChange::Remove);
+    }
+
+    pub fn asset_change(&self, relative: &str) -> Option<&AssetChange> {
+        self.assets.get(relative)
+    }
+
+    /// Whether `relative` will be a file once pending changes are written.
+    pub fn file_exists(&self, relative: &str) -> bool {
+        match self.assets.get(relative) {
+            Some(AssetChange::Write(_)) => true,
+            Some(AssetChange::Remove) => false,
+            None => self.dir.join(relative).is_file(),
+        }
     }
 
     pub fn project_fields(&mut self) -> Result<&mut Map<String, Value>, String> {
@@ -189,11 +243,37 @@ impl RawProject {
 
     /// Files an edit touched, relative to the project folder.
     pub fn touched_files(&self) -> Vec<String> {
-        self.changed.iter().chain(&self.removed).cloned().collect()
+        let mut files: Vec<String> = self
+            .changed
+            .iter()
+            .chain(&self.removed)
+            .chain(self.assets.keys())
+            .cloned()
+            .collect();
+        files.sort();
+        files.dedup();
+        files
     }
 
-    /// Writes every changed file atomically and deletes removed automations.
+    /// Writes every changed file atomically and deletes removed files. Assets
+    /// go first and `project.json` last, so a failure part way never leaves
+    /// JSON pointing at a file that isn't there yet.
     pub fn commit(&mut self) -> Result<(), StoreError> {
+        for (name, change) in &self.assets {
+            let AssetChange::Write(source) = change else {
+                continue;
+            };
+            let path = self.dir.join(name);
+            if name.starts_with(&format!("{}/", crate::images::IMAGES_DIR)) {
+                crate::images::ensure_images_dir(&self.dir).map_err(StoreError::Io)?;
+            } else if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| StoreError::Io(format!("Failed to create {}: {e}", parent.display())))?;
+            }
+            copy_atomic(source, &path).map_err(|e| {
+                StoreError::Io(format!("Failed to copy {} to {name}: {e}", source.display()))
+            })?;
+        }
         if self.changed.contains(PROJECT_FILE) {
             if let Ok(Value::Object(fields)) = &mut self.project {
                 fields
@@ -201,7 +281,13 @@ impl RawProject {
                     .or_insert_with(|| TOKEN_GRAMMAR.into());
             }
         }
-        for name in &self.changed {
+        // project.json is what makes a folder a project, so it goes last.
+        let ordered = self
+            .changed
+            .iter()
+            .filter(|name| name.as_str() != PROJECT_FILE)
+            .chain(self.changed.iter().filter(|name| name.as_str() == PROJECT_FILE));
+        for name in ordered {
             let value = match name.as_str() {
                 PROJECT_FILE => &self.project,
                 TEXT_SNIPPETS_FILE => &self.text_snippets,
@@ -235,8 +321,18 @@ impl RawProject {
                     .map_err(|e| StoreError::Io(format!("Failed to delete {name}: {e}")))?;
             }
         }
+        for (name, change) in &self.assets {
+            if *change == AssetChange::Remove {
+                let path = self.dir.join(name);
+                if path.is_file() {
+                    fs::remove_file(&path)
+                        .map_err(|e| StoreError::Io(format!("Failed to delete {name}: {e}")))?;
+                }
+            }
+        }
         self.changed.clear();
         self.removed.clear();
+        self.assets.clear();
         Ok(())
     }
 }
@@ -264,6 +360,29 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
+        rename_with_retry(&temp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
+}
+
+/// Copies `source` over `path` the same way [`write_atomic`] writes bytes.
+pub fn copy_atomic(source: &Path, path: &Path) -> std::io::Result<()> {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("file");
+    let temp = path.with_file_name(format!(
+        "{file_name}.{}-c{}.tmp",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let result = (|| {
+        fs::copy(source, &temp)?;
+        fs::OpenOptions::new().write(true).open(&temp)?.sync_all()?;
         rename_with_retry(&temp, path)
     })();
     if result.is_err() {

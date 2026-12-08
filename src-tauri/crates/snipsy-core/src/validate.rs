@@ -57,6 +57,7 @@ impl Report {
 
 struct Ctx<'a> {
     dir: &'a Path,
+    raw: &'a RawProject,
     report: Report,
     variables: Vec<ProjectVariable>,
     images: Option<HashSet<String>>,
@@ -87,6 +88,9 @@ impl Ctx<'_> {
     }
 
     fn has_image(&mut self, key: &str) -> bool {
+        if let Some(change) = self.raw.asset_change(&format!("images/{key}")) {
+            return matches!(change, crate::store::AssetChange::Write(_));
+        }
         let dir = self.dir.join("images");
         self.images
             .get_or_insert_with(|| {
@@ -174,6 +178,7 @@ fn typed_items<T: serde::de::DeserializeOwned>(
 pub fn validate(raw: &RawProject) -> Report {
     let mut ctx = Ctx {
         dir: &raw.dir,
+        raw,
         report: Report::default(),
         variables: Vec::new(),
         images: None,
@@ -328,7 +333,7 @@ fn check_video_snippets(ctx: &mut Ctx, snippets: &[VideoSnippet]) {
     for snippet in snippets {
         let id = snippet.id.as_str();
         let path = format!("{file}[{id}]");
-        if !snippet.video_file.is_empty() && !ctx.dir.join(&snippet.video_file).is_file() {
+        if !snippet.video_file.is_empty() && !ctx.raw.file_exists(&snippet.video_file) {
             ctx.error(
                 "missing-video",
                 file,
