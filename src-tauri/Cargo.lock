@@ -5420,13 +5420,20 @@ dependencies = [
 name = "snipsy-core"
 version = "0.28.0"
 dependencies = [
+ "chrono",
+ "fastrand",
  "global-hotkey",
+ "image",
+ "reqwest",
+ "rustls",
  "schemars 1.2.1",
  "serde",
  "serde_json",
  "tempfile",
+ "unicode-segmentation",
  "url",
  "uuid",
+ "windows 0.61.3",
 ]
 
 [[package]]
