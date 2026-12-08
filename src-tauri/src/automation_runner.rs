@@ -1216,8 +1216,7 @@ fn launch_program(spec: &LaunchSpec) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        command.creation_flags(CREATE_NEW_PROCESS_GROUP);
+        command.creation_flags(windows_launch_flags());
     }
     let mut child = command
         .spawn()
@@ -1227,6 +1226,17 @@ fn launch_program(spec: &LaunchSpec) -> Result<(), String> {
         let _ = child.wait();
     });
     Ok(())
+}
+
+const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Windows process creation flags for launchApp. Console programs run without a
+/// visible (and, with null stdio, empty) console window; GUI apps are unaffected.
+/// A new process group keeps Ctrl+C in Snipsy's console from reaching the app.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+const fn windows_launch_flags() -> u32 {
+    CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
 }
 
 #[cfg(target_os = "windows")]
@@ -1896,6 +1906,15 @@ mod tests {
         let result = execute_plan(&plan, "run-1", RunSource::App, &env, &cancel);
         assert_eq!(result.status, RunStatus::Cancelled);
         assert_eq!(statuses(&result), [StepStatus::Cancelled]);
+    }
+
+    #[test]
+    fn windows_launches_never_open_a_console_window() {
+        let flags = windows_launch_flags();
+        assert_eq!(flags & CREATE_NO_WINDOW, CREATE_NO_WINDOW);
+        assert_eq!(flags & CREATE_NEW_PROCESS_GROUP, CREATE_NEW_PROCESS_GROUP);
+        // CREATE_NEW_CONSOLE (0x10) and DETACHED_PROCESS (0x8) conflict with CREATE_NO_WINDOW.
+        assert_eq!(flags & 0x18, 0);
     }
 
     #[test]
