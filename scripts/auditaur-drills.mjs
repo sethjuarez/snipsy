@@ -462,7 +462,8 @@ function seedRunDrillAutomations() {
       title: "Drill Run Slow",
       description,
       contributionGroups: [
-        { id: `${runSlowId}-group`, title: "Waits", contributions: [loopbackWait(`${runSlowId}-wait`, port, 30_000)] },
+        // Long enough that several slow drive calls can't outlast it before Cancel is clicked.
+        { id: `${runSlowId}-group`, title: "Waits", contributions: [loopbackWait(`${runSlowId}-wait`, port, 120_000)] },
       ],
     },
   ];
