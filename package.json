@@ -11,7 +11,7 @@
     "build:streamdeck": "node scripts/build-streamdeck-plugin.mjs",
     "check:streamdeck-bundles": "node scripts/check-streamdeck-bundles.mjs",
     "package:streamdeck": "npm run check:streamdeck-version && npm run build:streamdeck && node scripts/package-streamdeck-plugin.mjs",
-    "test": "npm run build && npm run test:unit && npm run test:scripts && npm run test:streamdeck && cd src-tauri && cargo test",
+    "test": "npm run build && npm run test:unit && npm run test:scripts && npm run test:streamdeck && cd src-tauri && cargo test --workspace",
     "test:unit": "vitest run",
     "test:scripts": "node --test scripts/test/running-snipsy.test.mjs",
     "test:streamdeck": "npm run check:streamdeck-version && npm run check:streamdeck-bundles && node --test streamdeck-plugin/test/snipsy-client.test.mjs",

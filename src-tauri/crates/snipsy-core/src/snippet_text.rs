@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::images::is_image_key;
+use crate::rules::is_image_key;
 
 const CLOSE: &str = "}}";
 
@@ -190,6 +190,19 @@ pub fn image_keys(segments: &[Segment]) -> Vec<&str> {
     keys
 }
 
+pub const IMAGE_AFTER_CURSOR: &str = "{{cursor}} must come after every image.";
+
+/// Images are pasted as they are reached, so none may follow the cursor.
+pub fn check_image_order(segments: &[Segment]) -> Result<(), String> {
+    let cursor = segments.iter().position(|s| matches!(s, Segment::Cursor));
+    match cursor {
+        Some(at) if segments[at..].iter().any(|s| matches!(s, Segment::Image(_))) => {
+            Err(IMAGE_AFTER_CURSOR.into())
+        }
+        _ => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -204,7 +217,7 @@ mod tests {
     #[test]
     fn parses_the_shared_fixture() {
         let cases: Vec<Case> =
-            serde_json::from_str(include_str!("../../tests/fixtures/snippet-tokens.json")).unwrap();
+            serde_json::from_str(include_str!("../../../../tests/fixtures/snippet-tokens.json")).unwrap();
         assert!(cases.len() > 40);
         for case in cases {
             match (parse(&case.text), case.segments, case.error) {
@@ -222,7 +235,7 @@ mod tests {
     #[test]
     fn parses_the_shared_field_fixture() {
         let cases: Vec<Case> =
-            serde_json::from_str(include_str!("../../tests/fixtures/field-tokens.json")).unwrap();
+            serde_json::from_str(include_str!("../../../../tests/fixtures/field-tokens.json")).unwrap();
         assert!(cases.len() > 8);
         for case in cases {
             match (parse_field(&case.text), case.segments, case.error) {

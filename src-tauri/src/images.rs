@@ -23,6 +23,7 @@ const MAX_IMAGE_PIXELS: u64 = 40_000_000;
 const MAX_DECODED_BYTES: u64 = 256 * 1024 * 1024;
 /// Allocation budget for reading an image's header.
 const MAX_HEADER_BYTES: u64 = 16 * 1024 * 1024;
+#[cfg(test)]
 const MAX_KEY_LEN: usize = 128;
 const MAX_SLUG_LEN: usize = 48;
 const MAX_NAME_ATTEMPTS: u32 = 1_000;
@@ -102,25 +103,7 @@ pub async fn delete_project_image(
         .map_err(|e| format!("Deleting image failed: {e}"))?
 }
 
-/// Whether `key` is a valid image file name: `[a-z0-9][a-z0-9-]*` followed by
-/// `.png`, `.jpg`, or `.jpeg`, and not a reserved Windows device name.
-pub fn is_image_key(key: &str) -> bool {
-    if key.len() > MAX_KEY_LEN {
-        return false;
-    }
-    let Some((stem, extension)) = key.rsplit_once('.') else {
-        return false;
-    };
-    matches!(extension, "png" | "jpg" | "jpeg")
-        && stem
-            .bytes()
-            .next()
-            .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-        && stem
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        && !is_reserved_windows_name(stem)
-}
+pub use snipsy_core::rules::is_image_key;
 
 /// Path of the stored image named exactly `key`. Only regular files in the
 /// project's own `images/` folder resolve, compared by exact name even on
@@ -182,13 +165,7 @@ fn ensure_images_dir(project_dir: &Path) -> Result<PathBuf, String> {
     real_images_dir(project_dir)?.ok_or_else(|| NOT_A_FOLDER.into())
 }
 
-/// Windows device names that cannot be file names, even with an extension.
-fn is_reserved_windows_name(stem: &str) -> bool {
-    matches!(stem, "con" | "prn" | "aux" | "nul")
-        || (stem.len() == 4
-            && (stem.starts_with("com") || stem.starts_with("lpt"))
-            && stem.as_bytes()[3].is_ascii_digit())
-}
+use snipsy_core::rules::is_reserved_windows_name;
 
 /// Portable file-name stem for an imported image, e.g.
 /// `"Screenshot 10.30.12.png"` becomes `"screenshot-10-30-12"`.

@@ -43,7 +43,7 @@ pub struct Values<'a> {
     pub clipboard: Option<&'a str>,
 }
 
-pub const IMAGE_AFTER_CURSOR: &str = "{{cursor}} must come after every image.";
+pub use snipsy_core::snippet_text::IMAGE_AFTER_CURSOR;
 
 pub fn resolve(
     segments: &[Segment],

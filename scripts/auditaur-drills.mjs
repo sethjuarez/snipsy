@@ -6,7 +6,13 @@ import { describeRunningSnipsy, findRunningSnipsy } from "./lib/running-snipsy.m
 
 const appName = process.env.SNIPSY_AUDITAUR_APP ?? "snipsy";
 const shouldStartApp = process.env.SNIPSY_AUDITAUR_DRILL_START_APP === "1";
+// "cli" runs only the CLI drill; empty runs everything.
+const drillOnly = process.env.SNIPSY_AUDITAUR_DRILL_ONLY ?? "";
 const timeoutSeconds = process.env.SNIPSY_AUDITAUR_TIMEOUT_SECONDS ?? "120";
+// Pin attach mode to one app process when several Snipsy instances are running.
+const appSelector = process.env.SNIPSY_AUDITAUR_DRILL_APP_PID
+  ? ["--pid", process.env.SNIPSY_AUDITAUR_DRILL_APP_PID]
+  : ["--active"];
 const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
 const reportDir = resolve(process.env.SNIPSY_AUDITAUR_DRILL_REPORT_DIR ?? "target/auditaur-drills");
 const fixtureVideoPath = resolve("tests/fixtures/videos/smoke-1080p.mp4");
@@ -23,6 +29,7 @@ const report = {
   appName,
   startedApp: shouldStartApp,
   drillProjectPath,
+  drillOnly,
   platform: process.platform,
   startedAt: new Date().toISOString(),
   steps: [],
@@ -138,7 +145,7 @@ function waitForAuditaurReady() {
       "debug",
       "--app",
       appName,
-      "--active",
+      ...appSelector,
       "--require-frontend",
       "--require-drive-bridge",
       "--json",
@@ -170,7 +177,7 @@ function waitForAuditaurReady() {
 function drive(command, args = [], options = {}) {
   const targetArgs = activeSessionId
     ? ["--session-id", activeSessionId]
-    : ["--app", appName, "--active"];
+    : ["--app", appName, ...appSelector];
   const bridgeTargetArgs = options.bridgeTarget === false
     ? []
     : ["--target", "auditaur-bridge"];
@@ -239,6 +246,20 @@ function waitForSelector(selector, timeoutMs = 10_000) {
 }
 
 function click(selector) {
+  // Startup can re-render (e.g. auto-reopening the last project) between a wait and a click.
+  // Retry only when nothing was clicked, so an action never runs twice.
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const result = drive("click", ["--selector", selector], { allowFailure: true, label: `click ${selector} attempt ${attempt + 1}` });
+    if (result.status === 0) return;
+    let notFound = false;
+    try {
+      notFound = JSON.parse(result.stdout)?.payload?.error === "selector not found";
+    } catch {
+      // Unknown outcome: fall through without retrying.
+    }
+    if (!notFound) break;
+    sleep(400);
+  }
   drive("click", ["--selector", selector]);
 }
 
@@ -441,7 +462,8 @@ function seedRunDrillAutomations() {
       title: "Drill Run Slow",
       description,
       contributionGroups: [
-        { id: `${runSlowId}-group`, title: "Waits", contributions: [loopbackWait(`${runSlowId}-wait`, port, 30_000)] },
+        // Long enough that several slow drive calls can't outlast it before Cancel is clicked.
+        { id: `${runSlowId}-group`, title: "Waits", contributions: [loopbackWait(`${runSlowId}-wait`, port, 120_000)] },
       ],
     },
   ];
@@ -1461,6 +1483,143 @@ function runPlaybackZoomDrill() {
   spawnSync(process.execPath, ["-e", "setTimeout(() => {}, 750)"]);
 }
 
+// Builds a project with the snipsy-cli binary only, then opens it in the app.
+// Never launches a real app or reaches the network: the only run is a
+// loopback waitFor, and the launchApp review is cancelled.
+function runCliDrill() {
+  const exe = process.platform === "win32" ? ".exe" : "";
+  const targetDir = resolve(process.env.CARGO_TARGET_DIR ?? "src-tauri/target");
+  const cliPath = join(targetDir, "debug", `snipsy-cli${exe}`);
+  run("cargo", ["build", "--quiet", "--manifest-path", "src-tauri/Cargo.toml", "-p", "snipsy-cli"], { label: "cli: build snipsy-cli" });
+
+  const cliProject = join(tmpdir(), `snipsy-cli-drill-${Date.now()}`);
+  rmSync(cliProject, { recursive: true, force: true });
+  report.cliProjectPath = cliProject;
+
+  // A loopback listener in its own process: spawnSync would block one in this process.
+  const portFile = join(tmpdir(), `snipsy-cli-drill-port-${Date.now()}.txt`);
+  const listener = start(process.execPath, ["-e", `
+    const server = require("node:net").createServer((socket) => socket.end());
+    server.listen(0, "127.0.0.1", () => require("node:fs").writeFileSync(${JSON.stringify(portFile)}, String(server.address().port)));
+    setTimeout(() => process.exit(0), 600000);
+  `], { label: "cli: start loopback listener" });
+  let port = "";
+  for (let attempt = 0; attempt < 50 && !port; attempt += 1) {
+    if (existsSync(portFile)) port = readFileSync(portFile, "utf8").trim();
+    else sleep(100);
+  }
+  assertCondition(Boolean(port), "cli: loopback listener is up", { port });
+
+  const cli = (args, label) => {
+    const result = run(cliPath, ["--project", cliProject, "--json", ...args], { label: `cli: ${label}`, allowFailure: true });
+    let parsed = null;
+    try {
+      parsed = JSON.parse(result.stdout);
+    } catch {
+      // asserted below
+    }
+    assertCondition(result.status === 0 && parsed?.ok === true, `cli: ${label}`, { status: result.status, stdout: result.stdout, stderr: result.stderr });
+    return parsed.data;
+  };
+
+  // A harmless script inside the project. If the review were skipped, it would only write this marker.
+  const marker = join(cliProject, "launched.txt");
+  const launcher = join(cliProject, process.platform === "win32" ? "drill-launch.cmd" : "drill-launch.sh");
+
+  cli(["project", "new", cliProject, "--name", "CLI Drill"], "project new");
+  cli(["var", "set", "repo", "snipsy-drill"], "var set");
+  cli(["snippet", "add", "--id", "cli-clone", "--title", "Clone repo", "--text", "git clone {{var:repo}}"], "snippet add");
+  cli(["automation", "add", "--id", "cli-demo", "--title", "CLI demo setup"], "automation add cli-demo");
+  cli(["automation", "step", "add", "cli-demo", "--title", "Open the site", "--id", "open"], "step add open");
+  cli(["automation", "step", "add", "cli-demo", "--title", "Wait for the server", "--id", "wait"], "step add wait");
+  cli(["automation", "action", "add", "cli-demo", "open-site", "--url", `http://127.0.0.1:${port}/{{var:repo}}`, "--step", "open"], "action add open-site");
+  cli(["automation", "action", "add", "cli-demo", "wait-for", "--host", "127.0.0.1", "--port", port, "--timeout-ms", "5000", "--step", "wait"], "action add wait-for");
+  cli(["automation", "add", "--id", "cli-wait", "--title", "CLI wait only"], "automation add cli-wait");
+  cli(["automation", "action", "add", "cli-wait", "wait-for", "--host", "127.0.0.1", "--port", port, "--timeout-ms", "5000"], "action add loopback wait-for");
+  writeFileSync(
+    launcher,
+    process.platform === "win32" ? `@echo ran> "%~dp0launched.txt"\r\n` : `#!/bin/sh\necho ran > "$(dirname "$0")/launched.txt"\n`,
+    { mode: 0o755 },
+  );
+  cli(["automation", "add", "--id", "cli-launch", "--title", "CLI launch"], "automation add cli-launch");
+  cli(["automation", "action", "add", "cli-launch", "launch-app", "--path", launcher], "action add launch-app");
+  const validation = cli(["project", "validate"], "project validate");
+  assertCondition(validation.valid === true, "cli: project is valid", validation);
+
+  // Open it in the app: point the last-project key at it and reload.
+  const previousLast = JSON.parse(evaluate(`JSON.stringify(localStorage.getItem("snipsy:lastProject"))`, { label: "cli: remember last project" }) ?? "null");
+  evaluate(`(() => { localStorage.setItem("snipsy:lastProject", ${JSON.stringify(cliProject)}); location.reload(); return true; })()`, { label: "cli: open project via reload", allowFailure: true });
+  sleep(1500);
+  waitForAnySelector(['[data-testid="sidebar"]'], 30_000);
+
+  click('[data-testid="nav-text-snippets"]');
+  waitForSelector('[data-testid="snippet-cli-clone"]');
+  const snippetText = evaluate(`document.querySelector('[data-testid="snippet-cli-clone"]').innerText`, { label: "cli: read snippet row" });
+  assertCondition(String(snippetText).includes("Clone repo"), "cli: snippet shows in the app", { snippetText });
+
+  click('[data-testid="nav-variables"]');
+  waitForSelector('[data-testid="variable-row"]');
+  const variables = evaluate(`Array.from(document.querySelectorAll('[data-testid="variable-row"]')).map((row) => ({
+    name: row.querySelector('[data-testid="variable-name"]')?.value,
+    value: row.querySelector('[data-testid="variable-value"]')?.value,
+  }))`, { label: "cli: read variables" });
+  assertCondition(
+    Array.isArray(variables) && variables.some((v) => v.name === "repo" && v.value === "snipsy-drill"),
+    "cli: variable shows in the app",
+    { variables },
+  );
+
+  click('[data-testid="nav-automations"]');
+  waitForSelector('[data-testid="automation-cli-demo"]');
+  click('[data-testid="automation-edit-cli-demo"]');
+  waitForSelector('[data-testid="contribution-group-1"]');
+  const steps = evaluate(`[0, 1].map((i) => ({
+    title: document.querySelector('[data-testid="contribution-group-title-' + i + '"]')?.value,
+    kind: document.querySelector('[data-testid="contribution-kind-' + i + '-0"]')?.innerText,
+  }))`, { label: "cli: read automation steps" });
+  assertCondition(
+    steps?.[0]?.title === "Open the site" && steps?.[1]?.title === "Wait for the server" && /site/i.test(steps?.[0]?.kind ?? "") && /wait/i.test(steps?.[1]?.kind ?? ""),
+    "cli: automation shows its steps in order",
+    { steps },
+  );
+  click('[data-testid="automation-cancel"]');
+  optionalClick('[data-testid="discard-changes-confirm"]');
+  waitForSelector('[data-testid="automation-cli-wait"]');
+
+  click('[data-testid="automation-run-cli-wait"]');
+  waitForSelector('[data-testid="automation-last-run-cli-wait"]', 15_000);
+  const runResult = evaluate(`({
+    lastRun: document.querySelector('[data-testid="automation-last-run-cli-wait"]')?.innerText ?? "",
+    failed: document.querySelector('[data-testid="automation-failed-cli-wait"]') !== null,
+  })`, { label: "cli: read loopback run result" });
+  assertCondition(runResult?.failed === false && /Waited for 1 target/.test(runResult?.lastRun ?? ""), "cli: running the loopback automation from the list works", runResult);
+
+  click('[data-testid="automation-run-cli-launch"]');
+  waitForSelector('[data-testid="automation-review-dialog"]');
+  const review = evaluate(`document.querySelector('[data-testid="automation-review-launches"]')?.innerText ?? ""`, { label: "cli: read launch review" });
+  assertCondition(String(review).toLowerCase().includes("drill-launch"), "cli: CLI-authored launchApp asks for the trust review", { review });
+  click('[data-testid="automation-review-cancel"]');
+  sleep(1500);
+  assertCondition(!existsSync(marker), "cli: cancelled review never runs the program", { marker });
+  assertCondition(!selectorExists('[data-testid="automation-review-dialog"]'), "cli: review dialog closes on cancel");
+
+  listener.kill();
+  rmSync(portFile, { force: true });
+  // Leave the app as other drills expect it: no CLI project open, remembered or in recents.
+  click('[data-testid="nav-close-project"]');
+  waitForSelector('[data-testid="new-project"]');
+  evaluate(`(() => {
+    const cliProject = ${JSON.stringify(cliProject)};
+    const previous = ${JSON.stringify(previousLast === cliProject ? null : previousLast)};
+    if (typeof previous === "string") localStorage.setItem("snipsy:lastProject", previous);
+    else localStorage.removeItem("snipsy:lastProject");
+    const recent = JSON.parse(localStorage.getItem("snipsy:recentProjects") || "[]");
+    localStorage.setItem("snipsy:recentProjects", JSON.stringify(recent.filter((r) => r.path !== cliProject)));
+    return true;
+  })()`, { label: "cli: forget the CLI project" });
+  rmSync(cliProject, { recursive: true, force: true });
+}
+
 function waitForAnySelector(selectors, timeoutMs = 10_000) {
   const attempts = Math.max(1, Math.ceil(timeoutMs / 500));
   for (let attempt = 0; attempt < attempts; attempt += 1) {
@@ -1481,7 +1640,7 @@ const readinessArgs = [
   "debug",
   "--app",
   appName,
-  "--active",
+  ...appSelector,
   "--require-frontend",
   "--require-drive-bridge",
   "--json",
@@ -1533,28 +1692,32 @@ drive("snapshot", [
 waitForSelector("body");
 drive("text", ["--selector", "body"], { label: "initial body text" });
 
-createSeededDrillProject();
+if (drillOnly !== "cli") {
+  createSeededDrillProject();
 
-waitForSelector('[data-testid="sidebar"]');
-waitForSelector('[data-testid="nav-text-snippets"]');
-click('[data-testid="nav-text-snippets"]');
-waitForAnySelector(['[data-testid="empty-state"]', '[data-testid="text-snippet-list"]']);
-runTextSnippetSaveTrackingDrill();
+  waitForSelector('[data-testid="sidebar"]');
+  waitForSelector('[data-testid="nav-text-snippets"]');
+  click('[data-testid="nav-text-snippets"]');
+  waitForAnySelector(['[data-testid="empty-state"]', '[data-testid="text-snippet-list"]']);
+  runTextSnippetSaveTrackingDrill();
 
-click('[data-testid="nav-video-snippets"]');
-click('[data-testid="clips-tab-videos"]');
-waitForAnySelector(['[data-testid="no-videos"]', '[data-testid="video-list"]']);
-runVideoThumbnailDrill();
+  click('[data-testid="nav-video-snippets"]');
+  click('[data-testid="clips-tab-videos"]');
+  waitForAnySelector(['[data-testid="no-videos"]', '[data-testid="video-list"]']);
+  runVideoThumbnailDrill();
 
-click('[data-testid="nav-automations"]');
-waitForAnySelector(['[data-testid="automation-empty-state"]', '[data-testid="automation-list"]']);
-runAutomationRunDrill();
+  click('[data-testid="nav-automations"]');
+  waitForAnySelector(['[data-testid="automation-empty-state"]', '[data-testid="automation-list"]']);
+  runAutomationRunDrill();
 
-runClipEditorDrills();
-runMomentImportDrill();
-runPlaybackWindowDrill();
-runPlaybackZoomDrill();
-runMacCompatibilityDrills();
+  runClipEditorDrills();
+  runMomentImportDrill();
+  runPlaybackWindowDrill();
+  runPlaybackZoomDrill();
+  runMacCompatibilityDrills();
+}
+
+runCliDrill();
 
 run("auditaur", ["ipc", ...telemetryArgs()], { label: "IPC telemetry" });
 run("auditaur", ["traces", ...telemetryArgs()], { label: "trace telemetry" });

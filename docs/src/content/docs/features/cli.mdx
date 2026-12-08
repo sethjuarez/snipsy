@@ -1,0 +1,98 @@
+---
+title: Command line (snipsy-cli)
+description: Create and edit Snipsy projects from a terminal or an AI agent, with validation, stable JSON output and exit codes.
+sidebar:
+  order: 20
+  badge:
+    text: Experimental
+    variant: caution
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+`snipsy-cli` is a small command line for building Snipsy projects without the app. It's meant for scripts and AI agents (for example the Copilot app).
+
+It edits the same JSON files the app reads:
+- Every edit is validated with the same rules the app uses.
+- Fields it doesn't know about are kept.
+- Files are written atomically.
+
+It never prompts, never runs an automation, never opens a browser or launches a program, and never reaches the network.
+
+## Install
+
+For now, build it from the repository:
+
+```sh
+cargo install --path src-tauri/crates/snipsy-cli
+```
+
+This puts `snipsy-cli` on your `PATH` (in `~/.cargo/bin`). Shipping it with the app installer is planned.
+
+## Basics
+
+Every command takes `--project <dir>`, which defaults to the current folder, and `--json`.
+
+With `--json`, the command prints exactly one JSON object:
+
+```json
+{ "ok": true, "data": { "result": "ask", "files": ["text-snippets.json"], "warnings": [] } }
+{ "ok": false, "error": { "code": "not_found", "message": "Text snippet \"nope\" doesn't exist.", "issues": [] } }
+```
+
+`data.warnings` lists every warning in the project after the edit, not only ones the edit caused.
+
+| Exit code | Meaning |
+|---|---|
+| `0` | OK |
+| `2` | Usage error (bad arguments) |
+| `3` | Invalid input, or the edit would break the project (`invalid`, `rejected`, `validation_failed`, `already_a_project`) |
+| `4` | Runtime error: `not_found`, `not_a_project`, `broken`, `busy` (another edit holds the lock), `io` |
+
+Warnings never fail a command. Examples are a duplicate hotkey, or a program or folder that isn't on this machine.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `project new [DIR] --name --description` | Create a project. |
+| `project show`, `project set`, `project validate` | Show, rename or describe, and validate the project. `validate` exits `3` on errors. |
+| `snippet add\|list\|show\|update\|remove` | Text snippets. Text comes from `--text`, `--text-file <path>` or `--text-file -` (stdin). Options: `--hotkey`, `--delivery fast-type\|paste`, `--type-delay`, `--typo-chance`, `--type-variation`, `--shift-enter`, `--raw`. |
+| `var set\|list\|remove` | Project variables, used as `{{var:name}}`. |
+| `automation add\|list\|show\|update\|remove` | Automations, with an optional `--hotkey`. |
+| `automation step add\|remove` | Ordered steps of an automation. |
+| `automation action add <automation> open-site\|launch-app\|wait-for` | Append an action to `--step`, or to the last step by default. |
+| `automation action remove <automation> <action>` | Remove an action. |
+| `hotkey list`, `hotkey set\|clear text\|video\|automation <id> [accel]` | Hotkeys, in Tauri accelerator format such as `CmdOrControl+Shift+1`. |
+| `schema [project\|text-snippets\|video-snippets\|automation]` | Print the JSON Schema, generated from the app's Rust types. |
+
+Run `snipsy-cli <command> --help` for every option.
+
+## Example
+
+```sh
+snipsy-cli --json project new my-demo --name "Contoso chat demo"
+snipsy-cli --json --project my-demo var set port 5173
+snipsy-cli --json --project my-demo snippet add --id ask --title "Ask the bot" --text "Hello from port {{var:port}}"
+snipsy-cli --json --project my-demo automation add --id setup --title "Set up the demo"
+snipsy-cli --json --project my-demo automation action add setup launch-app --path npm --arg run --arg dev --working-dir C:/src/contoso-chat
+snipsy-cli --json --project my-demo automation action add setup wait-for --port 5173 --timeout-ms 60000
+snipsy-cli --json --project my-demo automation action add setup open-site --url "http://localhost:{{var:port}}/"
+snipsy-cli --json --project my-demo project validate
+```
+
+## Safety and trust
+
+<Aside type="caution">
+`snipsy-cli` can add **Launch app** actions, but it can't approve them. The first time the app runs an automation with a new or changed launch, it shows the launch review (**Run once**, **Trust on this machine**, or **Cancel**), exactly as it does for automations made in the app. The CLI never reads or writes the trust store.
+</Aside>
+
+## Using it while the app is open
+
+Snipsy doesn't watch project files. If the project is open in the app, close it and open it again (Recent Projects) to see edits made with the CLI. Don't edit a project while a demo is running.
+
+Edits from the CLI take a lock, so two edits can't interleave. A second edit exits `4` with `busy`.
+
+## For AI agents
+
+The repository includes an agent skill at `skills/snipsy-authoring/SKILL.md`. It teaches an agent the workflow (variables, snippets, automations, hotkeys, validate) and includes a complete worked example.

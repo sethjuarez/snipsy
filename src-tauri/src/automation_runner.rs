@@ -22,9 +22,6 @@ use crate::models::{AutomationContribution, Script, WaitForTarget};
 pub const PROGRESS_EVENT: &str = "automation-run-progress";
 pub const FINISHED_EVENT: &str = "automation-run-finished";
 const OPEN_SITE_SETTLE: Duration = Duration::from_millis(500);
-pub const DEFAULT_WAIT_TIMEOUT_MS: u64 = 30_000;
-const MIN_WAIT_TIMEOUT_MS: u64 = 1_000;
-const MAX_WAIT_TIMEOUT_MS: u64 = 600_000;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
 const CANCEL_CHECK: Duration = Duration::from_millis(25);
@@ -234,47 +231,10 @@ pub fn resolve_wait(
     port: Option<u16>,
     timeout_ms: Option<u64>,
 ) -> Result<(WaitTarget, Duration), String> {
-    let timeout = Duration::from_millis(
-        timeout_ms
-            .unwrap_or(DEFAULT_WAIT_TIMEOUT_MS)
-            .clamp(MIN_WAIT_TIMEOUT_MS, MAX_WAIT_TIMEOUT_MS),
-    );
-    let target = match target {
-        WaitForTarget::Url => {
-            let url = url.unwrap_or("").trim();
-            let parsed_ok = reqwest::Url::parse(url)
-                .map(|parsed| {
-                    matches!(parsed.scheme(), "http" | "https")
-                        && parsed.host_str().is_some_and(|host| !host.is_empty())
-                })
-                .unwrap_or(false);
-            if !(url.starts_with("http://") || url.starts_with("https://"))
-                || url.chars().any(char::is_control)
-                || !parsed_ok
-            {
-                return Err("Wait for URL needs an http:// or https:// address.".into());
-            }
-            WaitTarget::Url { url: url.into() }
-        }
-        WaitForTarget::Port => {
-            let host = host
-                .map(str::trim)
-                .filter(|h| !h.is_empty())
-                .unwrap_or("localhost");
-            if host
-                .chars()
-                .any(|c| c.is_whitespace() || c.is_control() || c == '/')
-            {
-                return Err(format!("\"{host}\" isn't a host name."));
-            }
-            let port = port
-                .filter(|port| *port != 0)
-                .ok_or("Wait for port needs a port number from 1 to 65535.")?;
-            WaitTarget::Port {
-                host: host.into(),
-                port,
-            }
-        }
+    let timeout = Duration::from_millis(snipsy_core::rules::wait_timeout_ms(timeout_ms));
+    let target = match snipsy_core::rules::check_wait_target(target, url, host, port)? {
+        snipsy_core::rules::CheckedWaitTarget::Url { url } => WaitTarget::Url { url },
+        snipsy_core::rules::CheckedWaitTarget::Port { host, port } => WaitTarget::Port { host, port },
     };
     Ok((target, timeout))
 }

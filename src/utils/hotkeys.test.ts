@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import sharedHotkeyCases from "../../tests/fixtures/hotkeys.json";
 import { assignHotkeys, collectHotkeyOwners, formatKeyCombo, describeHotkeyIssues, displayHotkey, hotkeyProblem, normalizeHotkey, validateHotkey, type HotkeyOwner } from "./hotkeys";
 
 const owner = (id: string, hotkey: string, title = id): HotkeyOwner => ({ id, title, hotkey, kind: "text" });
@@ -170,5 +171,12 @@ describe("formatKeyCombo", () => {
     expect(press({ code: "KeyK", metaKey: true })).toBe("CmdOrControl+K");
     expect(press({ code: "KeyK", ctrlKey: true })).toBe("Control+K");
     expect(press({ code: "KeyK", ctrlKey: true, metaKey: true })).toBe("CmdOrControl+Control+K");
+  });
+});
+describe("validateHotkey shared fixture", () => {
+  // The CLI's Rust check (snipsy-core rules::hotkey_shape_ok) reads the same file.
+  it.each(sharedHotkeyCases)("$hotkey valid=$valid", ({ hotkey, valid }) => {
+    const { state } = validateHotkey(hotkey, []);
+    expect(state === "available").toBe(valid);
   });
 });
