@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.28.0](https://github.com/sethjuarez/snipsy/compare/v0.27.0...v0.28.0) (2026-12-08)
+
+
+### Features
+
+* **app:** allow only one running Snipsy instance ([#51](https://github.com/sethjuarez/snipsy/issues/51)) ([96c735c](https://github.com/sethjuarez/snipsy/commit/96c735cfd54a536a7d34de6ede08c45901d73660))
+* **automations:** launchApp and waitFor actions with trust review ([#49](https://github.com/sethjuarez/snipsy/issues/49)) ([93a2968](https://github.com/sethjuarez/snipsy/commit/93a2968af014c78e01d0c24f2f9aa6a4c26a6396))
+* **cli:** snipsy command line and authoring skill for agents ([#50](https://github.com/sethjuarez/snipsy/issues/50)) ([2e3dd9d](https://github.com/sethjuarez/snipsy/commit/2e3dd9d963e7d64dac76229de340f7327b219b5e))
+
 ## [0.27.0](https://github.com/sethjuarez/snipsy/compare/v0.26.0...v0.27.0) (2026-11-25)
 
 
