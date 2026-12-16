@@ -9,9 +9,9 @@ import { Aside } from '@astrojs/starlight/components';
 
 ## Target Monitor
 
-If you have multiple displays connected, you can choose which monitor a video clip plays on. This is configured per-clip in the video snippet settings.
+If you have more than one display, you can choose which monitor each clip plays on. Open the clip in the clip editor and go to the **Playback** tab. **Target monitor** lists each connected display by name and resolution, and **Capture monitor preview** shows a thumbnail of the selected screen so you can tell them apart.
 
-Snipsy detects all connected monitors and lists them by name. Select the target monitor and the playback window will open fullscreen on that display.
+The playback window opens fullscreen on that display. A clip with no monitor set plays on the first display Snipsy finds. If the saved monitor isn't connected on demo day, Snipsy falls back to the first available one.
 
 <Aside type="tip">
 This is perfect for setups where you present on one screen while controlling from another — your video plays on the projector while you work on your laptop.
@@ -21,17 +21,21 @@ This is perfect for setups where you present on one screen while controlling fro
 
 Transition actions let you **automate desktop interactions** during video playback. For example, you can schedule a mouse click at a specific screen coordinate to happen at a certain point in the video.
 
+Transition actions are edited in the basic clip form, which opens from **Add** in the Clips header. Under **Transition Actions**, click **+ Add Action**, pick when it fires and enter the X and Y coordinates. The clip editor keeps any transition actions a clip already has but doesn't show them.
+
 ### Supported Actions
 
 | Action | Parameters | Description |
 |--------|-----------|-------------|
-| **click** | `x`, `y` | Moves cursor to coordinates and clicks |
+| **Click** | `x`, `y` | Moves the cursor to the coordinates and left-clicks |
 
 ### Timing
 
-Each transition action has a `triggerAt` value:
-- A **number** (e.g., `15.5`) — triggers at that many seconds into the video
-- `"end"` — triggers when the video reaches its end time
+Each action fires at a time measured from when playback starts:
+- **At 0s / 5s / 10s / 15s**, or any number of seconds in the project file (`triggerAt: "15.5"`)
+- **At End** (`"end"`): when the clip reaches its end, taking playback speed into account
+
+If playback stops early, actions that haven't fired yet are cancelled.
 
 ### Use Case
 

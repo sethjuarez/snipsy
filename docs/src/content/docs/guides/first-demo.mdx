@@ -21,23 +21,24 @@ Before opening Snipsy, plan the flow of your presentation:
 
 <Steps>
 
-1. **Create a new project** — give it a descriptive name like "KubeCon 2026 Demo"
+1. **Create a project**: on the welcome screen choose **New Project** and give it a name like "KubeCon 2026 Demo". **Try a Sample** opens a ready-made project if you'd rather look around first.
 
-2. **Add text snippets** for every piece of text you'll need:
-   - Code blocks you'll "type" on screen
-   - Terminal commands
-   - URLs or configuration values
+2. **Add variables** for values you'll reuse, like a hostname or port. Open **Variables** in the sidebar, then use them as `{{var:name}}` in snippets and automations. Change a value once and everything that uses it follows.
 
-3. **Import videos** for any pre-recorded segments:
-   - Build processes, deployments, installations
-   - Anything that takes time or might fail live
+3. **Add text snippets** in **Snippets** for every piece of text you'll need: code you'll "type" on screen, terminal commands, URLs. Use **Insert token…** for variables, dates or where the caret should land ([tokens](/features/text-snippets/#tokens)). Images go in the **Images** tab.
 
-4. **Create video clips** from your imported videos:
+4. **Import videos** for anything slow or risky to do live, like builds, deployments and installs. In **Clips**, add them under **Source videos**.
+
+5. **Create clips** from those videos with **Create clip**:
    - Trim to the exact range you need
    - Set playback speed (2× for builds, 1× for important details)
-   - Choose muted or with audio
+   - Add pause stops where you want to narrate
 
-5. **Arrange your hotkey overview** — drag cards into presentation order
+6. **Add an automation** in **Automations** to get the machine ready: open the sites, launch the apps and wait for your local server to answer ([automations](/features/scripts/)).
+
+7. **Assign hotkeys** to the snippets, clips and automations you'll trigger on stage.
+
+8. **Order the run sheet** on the **Overview**: drag the cards into the order you'll present them.
 
 </Steps>
 
@@ -45,11 +46,11 @@ Before opening Snipsy, plan the flow of your presentation:
 
 <Steps>
 
-1. **Enter demo mode** — click the green play button
-2. **Open your target applications** (IDE, terminal, browser)
-3. **Run through your entire flow** pressing each hotkey in order
-4. **Verify timing** — adjust video speeds, text delivery modes
-5. **Exit demo mode** and make any adjustments
+1. **Run your automation once from Snipsy.** If it launches programs, Snipsy shows what will run. Choose **Trust on this machine** so its hotkey and Stream Deck key work on demo day; until then they show **Review required**.
+2. **Check the Demo preflight** card on the Overview and fix anything it flags.
+3. **Start demo mode** with **Start** in the title bar. Snipsy hides to the tray.
+4. **Open your target applications** (IDE, terminal, browser) and run through the whole flow, pressing each hotkey in order.
+5. **Exit demo mode** from the tray (right-click → **Exit Demo Mode**), then adjust video speeds, delivery modes and typing.
 
 </Steps>
 
@@ -62,17 +63,19 @@ Rehearse at least twice. The first time to check that everything works technical
 <Steps>
 
 1. **Open your project** in Snipsy
-2. **Connect your display** and verify monitor settings (if using multi-monitor video playback)
-3. **Enter demo mode** — Snipsy minimizes to the tray
-4. **Present!** Trigger snippets with your hotkeys as you narrate
-5. **Exit demo mode** when you're done
+2. **Connect your display** and check each clip's target monitor (if you play video on another screen)
+3. **Run your setup automation**, then check the **Demo preflight**
+4. **Start demo mode**: Snipsy hides to the tray
+5. **Present!** Trigger snippets, clips and automations with your hotkeys as you narrate
+6. **Exit demo mode** from the tray when you're done
 
 </Steps>
 
 ## Tips for Success
 
 - **Pin the tray icon** so you can always see demo mode status
-- **Use fast-type for code** — audiences love watching code "appear" naturally
-- **Use paste for boilerplate** — no one needs to watch a long import block being typed
-- **Keep video clips short** — 15-30 seconds is ideal, use higher speed for longer processes
-- **Have a backup plan** — if a hotkey doesn't fire, you can always show Snipsy and trigger manually
+- **Use fast-type for code**: audiences love watching code "appear" naturally
+- **Use paste for boilerplate**: no one needs to watch a long import block being typed. Snipsy puts your clipboard back afterwards
+- **Keep video clips short**: 15-30 seconds is ideal, use higher speed for longer processes
+- **Check from a terminal**: `snipsy-cli project check --live` also confirms the programs your automations launch exist and the URLs and ports they wait for answer ([CLI](/features/cli/))
+- **Have a backup plan**: if a hotkey doesn't fire, show Snipsy from the tray and run the automation or play the clip from the app

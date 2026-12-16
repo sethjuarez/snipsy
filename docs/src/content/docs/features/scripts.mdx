@@ -84,7 +84,9 @@ You can cancel while Snipsy is waiting.
 
 Run an automation with **Run** on its row in the list, with its hotkey during demo mode, or from a Stream Deck key. Only one automation runs at a time, whether it started from the list, a hotkey or Stream Deck.
 
-- While one runs, the title bar shows its progress with a **Cancel** button. A cancelled run is reported as cancelled, never as completed.
+- While one runs, the title bar shows its progress with a **Cancel** button, wherever the run started. During demo mode the Snipsy window is hidden, so [show it from the tray](/features/system-tray/) to reach **Cancel**.
+- A run started from a Stream Deck key also stops when you press that key again.
+- A cancelled run is reported as cancelled, never as completed. Cancelling stops the run, even mid **Wait for**. Sites and programs it already opened stay open.
 - A run stops at the first action that fails. The result lists what already ran, so you can see how far it got.
 - Snipsy doesn't know which tabs are already open. Running an automation twice opens its sites again, so you can end up with duplicate tabs.
 
