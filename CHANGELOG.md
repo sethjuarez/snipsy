@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.29.0](https://github.com/sethjuarez/snipsy/compare/v0.28.1...v0.29.0) (2026-12-16)
+
+
+### Features
+
+* **cli:** full-project spec with apply/export, preview, open and check ([#55](https://github.com/sethjuarez/snipsy/issues/55)) ([fe752f3](https://github.com/sethjuarez/snipsy/commit/fe752f367cd2195001c511c9f0f60add142b4f4e))
+
+
+### Documentation
+
+* refresh install, landing, first-demo and feature pages for 0.29 ([#57](https://github.com/sethjuarez/snipsy/issues/57)) ([6291236](https://github.com/sethjuarez/snipsy/commit/6291236652e8262ea0e2518362fb1b1c20e42239))
+
 ## [0.28.1](https://github.com/sethjuarez/snipsy/compare/v0.28.0...v0.28.1) (2026-12-08)
 
 

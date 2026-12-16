@@ -1,6 +1,6 @@
 [package]
 name = "snipsy-cli"
-version = "0.28.1"
+version = "0.29.0"
 edition = "2021"
 description = "Command line for creating and editing Snipsy projects"
 publish = false
