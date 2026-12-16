@@ -30,6 +30,22 @@ Click the **+** button in the Snippets view header. Fill in:
 
 <Screenshot src="/images/text-form.png" alt="Text snippet editing form" caption="Editing a text snippet — configure hotkey, text, and delivery method" />
 
+## Tokens
+
+Snippet text can hold `{{…}}` tokens that Snipsy fills in at delivery time. Use **Insert token…** above the text box to add one.
+
+| Token | Becomes |
+|-------|---------|
+| `{{cursor}}` | Where the caret ends up after the text is delivered. One per snippet. |
+| `{{date}}`, `{{date:long}}`, `{{date:iso}}` | Today's date. Also `us`, `eu`, `year`, `month` and `weekday`. |
+| `{{time}}` | The current time. |
+| `{{clipboard}}` | The text on your clipboard. |
+| `{{random:6}}` | Random characters, 1 to 64 long. |
+| `{{var:name}}` | A project variable from the **Variables** view. |
+| `{{image:key}}` | An image from the **Images** tab ([see Images](#images)). |
+
+Change a variable once and every snippet and automation that uses it follows. The **Used by** column in Variables shows where each one appears. A malformed token stops the snippet before anything is typed. Check **Type literally (ignore `{{…}}` tokens)** to deliver the text exactly as written.
+
 ## Delivery Modes
 
 ### Fast-Type

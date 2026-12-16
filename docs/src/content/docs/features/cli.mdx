@@ -80,7 +80,7 @@ Warnings never fail a command. Examples are a duplicate hotkey, or a program or 
 | `apply <spec> [--dry-run] [--prune]` | Create or update the whole project from one spec file. See [Project spec](#project-spec). |
 | `export [--out FILE]` | Write the project as a spec. |
 | `open` | Make the running app open (or reload) the project, or start Snipsy with it. |
-| `snippet add\|list\|show\|update\|remove\|preview` | Text snippets. Text comes from `--text`, `--text-file <path>` or `--text-file -` (stdin). Options: `--hotkey`, `--delivery fast-type\|paste`, `--type-delay`, `--typo-chance`, `--type-variation`, `--shift-enter`, `--raw`. `preview <id> [--spec FILE]` prints the text exactly as the app would type it, with variables, dates and random values resolved, without typing anything. |
+| `snippet add\|list\|show\|update\|remove\|preview` | Text snippets. Text comes from `--text`, `--text-file <path>` or `--text-file -` (stdin). Options: `--hotkey`, `--delivery fast-type\|paste`, `--type-delay`, `--typo-chance`, `--type-variation`, `--shift-enter`, `--raw`. `preview <id> [--spec FILE]` prints the text exactly as the app would type it, with variables, dates and random values resolved, without typing anything. `{{clipboard}}` shows as `⟦clipboard⟧` and images as `[image:key]`. |
 | `image add <file>\|list\|remove <key>` | PNG or JPEG images, copied into `images/` and used in text as `{{image:<key>}}`. `remove` refuses images a snippet uses. |
 | `var set\|list\|remove` | Project variables, used as `{{var:name}}`. |
 | `automation add\|list\|show\|update\|remove` | Automations, with an optional `--hotkey`. |
@@ -189,7 +189,7 @@ snipsy-cli --json --project my-demo project validate
 
 ## Using it while the app is open
 
-Snipsy doesn't watch project files. After editing, run `snipsy-cli open` to make the app open or reload the project. If Snipsy isn't running, `open` starts it with that project. If you have unsaved edits in the app, it asks before switching. Don't edit a project while a demo is running.
+Snipsy doesn't watch project files. After editing, run `snipsy-cli open` to make the app open or reload the project. Only one Snipsy runs at a time, so `open` hands the project to the running app and brings it to the front (see [One Snipsy at a time](/features/settings/#one-snipsy-at-a-time)). If Snipsy isn't running, `open` starts it with that project. If you have unsaved edits in the app, it asks before switching. Don't edit a project while a demo is running.
 
 `open` looks for the app next to `snipsy-cli` first (where the installer puts both), then in the usual install folders. Set `SNIPSY_APP` to the app's full path to use a different build.
 

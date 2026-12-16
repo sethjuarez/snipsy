@@ -13,7 +13,7 @@ Snipsy is available for **Windows**, **macOS**, and **Linux**. Download the late
 
 | Platform | Format |
 |----------|--------|
-| Windows (x64) | `.msi` installer or `.exe` (NSIS) |
+| Windows (x64) | `.exe` (NSIS) |
 | Windows (ARM64) | `.exe` (NSIS) |
 | macOS (Apple Silicon) | `.dmg` |
 | macOS (Intel) | `.dmg` |
@@ -33,11 +33,21 @@ Snipsy is available for **Windows**, **macOS**, and **Linux**. Download the late
 Snipsy auto-updates! Once installed, you'll see an update indicator in the status bar when new versions are available.
 </Aside>
 
+## Command-line tool
+
+Every installer also ships `snipsy-cli`, which edits projects from a terminal or a coding agent:
+
+- **Windows**: installed next to the app and added to your user `PATH`. Open a new terminal to pick it up. If the `PATH` change fails, the install still finishes and you can run it by full path. Uninstalling removes it from `PATH`.
+- **macOS**: `Snipsy.app/Contents/MacOS/snipsy-cli`.
+- **Linux (`.deb`)**: `/usr/bin/snipsy-cli`.
+
+See [Command line](/features/cli/) for what it does.
+
 ## System Requirements
 
 - **Windows** 10 or later (x64 or ARM64)
-- **macOS** 12 Monterey or later
-- **Linux** with WebKit2GTK support
+- **macOS** 10.15 Catalina or later
+- **Linux** with WebKit2GTK 4.1 and GTK 3
 
 ## Running as Administrator (Windows)
 

@@ -178,7 +178,7 @@ Snippet text may contain these tokens:
 | `{{clipboard}}` | The clipboard contents. |
 | `{{image:...}}` | An image (snippets only). |
 
-`open-site` URLs and titles may use `{{var:…}}`, date/time and random tokens, but not cursor, clipboard or images. An undefined variable is a validation error. Fix it with `var set`.
+Action text fields (`open-site` URL and title, `launch-app` program, arguments, working folder and title, `wait-for` URL, host and title) may use `{{var:…}}`, date/time and random tokens, but not cursor, clipboard or images. An undefined variable is a validation error. Fix it with `var set`.
 
 Snippet delivery options:
 - `--delivery fast-type` (the default, types character by character) or `--delivery paste`.
