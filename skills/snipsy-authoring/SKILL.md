@@ -1,18 +1,18 @@
 ---
 name: snipsy-authoring
-description: Build and edit Snipsy demo projects (text snippets, variables, automations, hotkeys) with the snipsy-cli command line instead of editing JSON by hand. Use when asked to set up, script, or change a Snipsy demo project.
+description: Build and edit Snipsy demo projects (text snippets, variables, images, automations, hotkeys) with snipsy-cli, preferably from one project spec file applied with `snipsy-cli apply`, instead of editing JSON by hand. Use when asked to set up, script, check, preview, or change a Snipsy demo project.
 ---
 
 # Authoring Snipsy projects with `snipsy-cli`
 
-Snipsy is a desktop app for live demos. A project is a folder of JSON files: `project.json`, text snippets, video snippets, and `automations/<id>.json`. `snipsy-cli` creates and edits those files safely. Use it rather than writing the JSON yourself, because it:
+Snipsy is a desktop app for live demos. A project is a folder of JSON files: `project.json`, text snippets, video snippets, `automations/<id>.json`, and an `images/` folder. `snipsy-cli` creates and edits those files safely. Use it rather than writing the project files yourself, because it:
 
-- validates every edit and refuses changes that would break the project,
+- validates every edit with the app's own rules and refuses changes that would break the project,
 - keeps fields it doesn't know about,
 - writes atomically, and
 - returns stable JSON and exit codes.
 
-`snipsy-cli` ships with the Snipsy app. On Windows the installer puts it on the user `PATH` (`%LOCALAPPDATA%\Snipsy\snipsy-cli.exe`); on macOS it's `/Applications/Snipsy.app/Contents/MacOS/snipsy-cli`; the Linux `.deb` installs `/usr/bin/snipsy-cli`. Its version matches the app's.
+The best way to build a whole project is **one spec file** (a single JSON file describing everything) that you `apply`. The per-item commands (`snippet add`, `automation action add`, ...) are there for small edits.
 
 ## Rules
 
@@ -29,12 +29,114 @@ Snipsy is a desktop app for live demos. A project is a folder of JSON files: `pr
   | 3 | invalid | Bad input or the edit would break the project. Fix what `error.issues` names. |
   | 4 | runtime | `not_found`, `not_a_project`, `broken`, `busy` (another edit holds the lock; retry), `io`. |
 
-- The CLI never prompts, never runs anything, never opens a browser, never launches a program, and never reaches the network.
+- The CLI never prompts, never types or touches the clipboard, and never runs an automation. The only command that starts anything is `open`, which starts or signals the Snipsy app itself. `project check --live` makes short read-only requests to `waitFor` URLs and ports; nothing else reaches the network.
 - **Trust:** you may add `launch-app` actions. The CLI can't approve them. The first time the app runs an automation with a new or changed launch, the user must review it (**Run once**, **Trust on this machine**, or **Cancel**). Never try to bypass that, and never edit Snipsy's app-data trust store. Tell the user the review will appear.
-- **The app doesn't watch files.** If the project is open in Snipsy, ask the user to close and reopen it (or open it from Recent Projects) to see your edits. Don't edit while a demo is running.
+- **The app doesn't watch files.** After editing, run `snipsy-cli --json --project <dir> open`. It makes the running app open (or reload) the project, or starts Snipsy with it. If the user has unsaved edits in the app, the app asks before switching. Don't edit or `open` while a demo is running.
 - Read warnings in `data.warnings`. They don't block the edit but usually mean something will go wrong during the demo, such as a duplicate hotkey or a program that's missing on this machine.
 
-## Workflow
+## Spec-first workflow
+
+1. **Write the spec**, for example `demo.snipsy.json` next to the project folder. Start from the worked example below. Get the exact schema with `snipsy-cli schema spec`.
+2. **Preview the plan:** `snipsy-cli --json --project <dir> apply demo.snipsy.json --dry-run`. It lists every change (`data.changes`: `add`/`update`/`remove` of `project`, `variable`, `text-snippet`, `video-snippet`, `automation`, `image`, `video`) and the files it would write. Nothing is written.
+3. **Apply it:** `snipsy-cli --json --project <dir> apply demo.snipsy.json`.
+   - A missing or empty folder becomes a new project (the spec needs `project.name`).
+   - An existing project converges to the spec. Applying the same spec again changes nothing (`"changes": []`).
+   - If the result would be invalid, it exits `3` and writes nothing.
+4. **Check it before the demo:** `snipsy-cli --json --project <dir> project check --live`. It validates offline, then checks this machine:
+   - `launch-not-found` (error): a `launchApp` program isn't on this machine.
+   - `wait-not-ready` (warning): a `waitFor` URL or port isn't answering yet. That's expected if a launch step starts it.
+   - It never launches anything. Hotkey clashes, missing variables and missing images are reported too.
+5. **Preview the text:** `snipsy-cli --project <dir> snippet preview <id>` prints exactly what the app will type, with variables, dates and random values resolved. `{{cursor}}` is removed (`data.cursorBack` says how far the caret moves back), `{{clipboard}}` shows as `⟦clipboard⟧`, and images show as `[image:key]`. Add `--spec demo.snipsy.json` to preview straight from a spec before applying. It never types or touches the clipboard.
+6. **Open it in Snipsy:** `snipsy-cli --json --project <dir> open`.
+7. Tell the user what you built, how to run it, and that the first run of each `launchApp` asks for the launch review.
+
+To change the project later, edit the spec and repeat from step 2. To start from a project someone built in the app, `snipsy-cli --project <dir> export --out demo.snipsy.json` writes its spec; applying that spec to an empty folder rebuilds the same project.
+
+## Spec rules
+
+- Every list is optional. **An omitted list means "leave it as it is".** A listed item is added, or updated in place if its ID exists.
+- Items are matched by `id` (variables by `name`, images by `key`, videos by `file`). Keep IDs stable, so re-applying updates instead of duplicating.
+- Items in the project but not in a list are kept, unless you pass `--prune`. With `--prune`, they're removed, and an omitted list means empty. Always `--dry-run` first with `--prune`.
+- Fields the spec doesn't mention keep their current values, and unknown fields in the project are kept.
+- Item fields use the project-file JSON format (see `snipsy-cli schema spec`):
+  - Text snippets: `id`, `title`, `text`, optional `description`, `hotkey`, `delivery` (`"fast-type"` default or `"paste"`), `typeDelay`, `typoChance`, `typeVariation`, `shiftEnter`.
+  - Automations: `id`, `title`, optional `hotkey`, and ordered `contributionGroups` (steps), each with `id`, `title` and ordered `contributions` (actions): `{"kind":"openSite","id","url","title"?}`, `{"kind":"launchApp","id","path","args"?,"workingDir"?,"skipIfRunning"?}`, `{"kind":"waitFor","id","target":"url","url"}` or `{"kind":"waitFor","id","target":"port","host"?,"port"}` with optional `timeoutMs`.
+  - `images`: `{"key": "logo.png", "source": "assets/logo.png"}`. `source` is relative to the spec file. Images must be PNG or JPEG; the CLI copies them into the project's `images/` folder, the same way the app does. Use them in text as `{{image:logo.png}}` (fast-type only; `paste` delivery can't include images).
+  - `videos`: `{"file": "intro.mp4", "source": "media/intro.mp4"}` copies a video file into `videos/` as is, for `videoSnippets` to reference. The CLI doesn't inspect or convert video.
+
+## Worked example
+
+`demo.snipsy.json`, next to an `assets/logo.png`:
+
+```json
+{
+  "specVersion": 1,
+  "project": { "name": "Contoso chat demo", "description": "Local web app tour" },
+  "variables": [
+    { "name": "customer", "value": "Contoso" },
+    { "name": "port", "value": "5173" }
+  ],
+  "textSnippets": [
+    {
+      "id": "ask",
+      "title": "Ask the bot",
+      "text": "What did {{var:customer}} order last week?{{cursor}}",
+      "hotkey": "CmdOrControl+Shift+1",
+      "shiftEnter": true
+    },
+    {
+      "id": "brand",
+      "title": "Brand reply",
+      "text": "Thanks from {{var:customer}}! {{image:logo.png}}",
+      "hotkey": "CmdOrControl+Shift+2"
+    }
+  ],
+  "automations": [
+    {
+      "id": "setup",
+      "title": "Set up the demo",
+      "hotkey": "CmdOrControl+Shift+9",
+      "contributionGroups": [
+        {
+          "id": "start",
+          "title": "Start the app",
+          "contributions": [
+            { "kind": "launchApp", "id": "dev", "path": "npm", "args": ["run", "dev"],
+              "workingDir": "C:/src/contoso-chat", "skipIfRunning": true },
+            { "kind": "waitFor", "id": "ready", "target": "url",
+              "url": "http://localhost:{{var:port}}/", "timeoutMs": 60000 }
+          ]
+        },
+        {
+          "id": "open",
+          "title": "Open it",
+          "contributions": [
+            { "kind": "openSite", "id": "site", "url": "http://localhost:{{var:port}}/", "title": "Contoso chat" }
+          ]
+        }
+      ]
+    }
+  ],
+  "images": [{ "key": "logo.png", "source": "assets/logo.png" }]
+}
+```
+
+```sh
+snipsy-cli --json --project my-demo apply demo.snipsy.json --dry-run
+snipsy-cli --json --project my-demo apply demo.snipsy.json
+snipsy-cli --json --project my-demo project check --live
+snipsy-cli --project my-demo snippet preview ask      # What did Contoso order last week?
+snipsy-cli --project my-demo snippet preview brand    # Thanks from Contoso! [image:logo.png]
+snipsy-cli --json --project my-demo open
+```
+
+On a machine without `C:/src/contoso-chat`, apply and check warn that the folder is missing, and check warns that `http://localhost:5173/` isn't answering. Both are fine until demo day. Afterwards, tell the user:
+- Run **Set up the demo** from **Automations**. The first run shows the launch review for `npm run dev`.
+- During the demo, press `CmdOrControl+Shift+1` to type the prompt and `CmdOrControl+Shift+2` for the reply with the logo.
+
+## Editing one item at a time
+
+For small changes you can use the item commands instead of a spec. They validate the same way.
 
 1. Create the project: `snipsy-cli --json project new <dir> --name "<name>"`.
 2. Define variables first: `var set <name> <value>`. Reference them as `{{var:name}}`.
@@ -51,9 +153,7 @@ Snipsy is a desktop app for live demos. A project is a folder of JSON files: `pr
 6. Validate: `snipsy-cli --json --project <dir> project validate`.
    - Exit 0 means valid; `data.warnings` may still list problems worth fixing.
    - Exit 3 means errors to fix, listed in `error.issues` (and in `data.errors`).
-7. Tell the user what you built and how to run it:
-   - Automations run from the **Automations** list (**Run**) when no demo is live, or by hotkey during a demo.
-   - The first run of a `launch-app` asks for the trust review.
+7. Images: `image add <file>` copies a PNG or JPEG into `images/` and prints its key (use it as `{{image:<key>}}`); `image list`; `image remove <key>` (refused while a snippet uses it).
 
 Useful reads:
 - `project show`
@@ -62,7 +162,8 @@ Useful reads:
 - `automation show <id>`
 - `var list`
 - `hotkey list`
-- `schema [project|text-snippets|video-snippets|automation]`, the JSON Schema generated from the Rust types.
+- `schema [project|text-snippets|video-snippets|automation|spec]`, the JSON Schema generated from the Rust types.
+- `export`, the whole project as a spec.
 
 ## Text and tokens
 
@@ -93,36 +194,3 @@ Snippet delivery options:
   - Waits for a 2xx response or an open port.
   - Default 30 s, range 1–600 s.
   - Put it after a `launch-app` that starts a server.
-
-## Worked example
-
-This builds a demo that opens a local web app, waits for it, and types a prompt into it:
-
-```sh
-snipsy-cli --json project new my-demo --name "Contoso chat demo" --description "Local web app tour"
-snipsy-cli --json --project my-demo var set customer "Contoso"
-snipsy-cli --json --project my-demo var set port "5173"
-
-snipsy-cli --json --project my-demo snippet add --id ask --title "Ask the bot" \
-  --text "What did {{var:customer}} order last week?{{cursor}}" --hotkey "CmdOrControl+Shift+1" --shift-enter
-
-snipsy-cli --json --project my-demo automation add --id setup --title "Set up the demo" --hotkey "CmdOrControl+Shift+9"
-snipsy-cli --json --project my-demo automation step add setup --id start --title "Start the app"
-snipsy-cli --json --project my-demo automation action add setup launch-app --step start \
-  --path npm --arg run --arg dev --working-dir "C:/src/contoso-chat" --skip-if-running
-snipsy-cli --json --project my-demo automation action add setup wait-for --step start \
-  --url "http://localhost:{{var:port}}/" --timeout-ms 60000
-snipsy-cli --json --project my-demo automation step add setup --id open --title "Open it"
-snipsy-cli --json --project my-demo automation action add setup open-site --step open \
-  --url "http://localhost:{{var:port}}/" --title "Contoso chat"
-
-snipsy-cli --json --project my-demo project validate
-snipsy-cli --json --project my-demo automation show setup
-```
-
-Afterwards, tell the user:
-- Open `my-demo` in Snipsy (or reopen it if it was open).
-- Run **Set up the demo** from **Automations**. The first run shows the launch review for `npm run dev`.
-- During the demo, press `CmdOrControl+Shift+1` to type the prompt.
-
-The `wait-for` URL uses `{{var:port}}`, so validation requires the `port` variable. If the working folder or `npm` isn't on this machine, validation warns but still succeeds.

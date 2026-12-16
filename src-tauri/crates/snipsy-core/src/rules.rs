@@ -103,10 +103,20 @@ pub fn validate_site_url(url: &str) -> Result<(), String> {
 }
 
 /// A checked wait target, before any timeout is applied.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
 pub enum CheckedWaitTarget {
     Url { url: String },
     Port { host: String, port: u16 },
+}
+
+impl std::fmt::Display for CheckedWaitTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Url { url } => write!(f, "{url}"),
+            Self::Port { host, port } => write!(f, "port {host}:{port}"),
+        }
+    }
 }
 
 /// Checks a Wait for action's resolved fields. The host defaults to localhost.

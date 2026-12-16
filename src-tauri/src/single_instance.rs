@@ -10,9 +10,65 @@ const APP_IDENTIFIER: &str = "dev.snipsy.app";
 /// Argument that tells an elevated relaunch which process to wait for.
 pub const ELEVATED_FROM_ARG: &str = "--elevated-from=";
 
+/// Argument that asks Snipsy to open (or reload) a project folder, e.g. from
+/// `snipsy-cli open`. Works on first launch and when forwarded to a running app.
+pub const OPEN_PROJECT_ARG: &str = "--open-project";
+
+/// Emitted when a forwarded launch asks to open a project; the frontend then
+/// calls `take_pending_open_project`.
+pub const OPEN_PROJECT_EVENT: &str = "open-project-requested";
+
+/// The latest project folder another process asked this app to open, until
+/// the frontend takes it.
+#[derive(Default)]
+pub struct PendingOpenProject(std::sync::Mutex<Option<String>>);
+
+impl PendingOpenProject {
+    pub fn new(path: Option<String>) -> Self {
+        Self(std::sync::Mutex::new(path))
+    }
+
+    fn set(&self, path: String) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(path);
+    }
+
+    fn take(&self) -> Option<String> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+}
+
+#[tauri::command]
+pub fn take_pending_open_project(state: tauri::State<'_, PendingOpenProject>) -> Option<String> {
+    state.take()
+}
+
+/// The folder in `--open-project <dir>` (or `--open-project=<dir>`), made
+/// absolute against `cwd`, the launching process's folder.
+pub fn open_project_arg<I: IntoIterator<Item = String>>(args: I, cwd: &std::path::Path) -> Option<String> {
+    let mut args = args.into_iter().skip(1);
+    let mut found = None;
+    while let Some(arg) = args.next() {
+        if arg == OPEN_PROJECT_ARG {
+            found = args.next();
+        } else if let Some(value) = arg.strip_prefix(OPEN_PROJECT_ARG).and_then(|v| v.strip_prefix('=')) {
+            found = Some(value.to_string());
+        }
+    }
+    let path = std::path::PathBuf::from(found.filter(|p| !p.trim().is_empty())?);
+    Some(cwd.join(path).to_string_lossy().into_owned())
+}
+
 /// Called when a second Snipsy launches; the second process has already exited.
-pub fn focus_existing_instance(app: &tauri::AppHandle) {
+pub fn focus_existing_instance(app: &tauri::AppHandle, args: Vec<String>, cwd: String) {
+    use tauri::{Emitter, Manager};
     tracing::info!("Another Snipsy launch was blocked; focusing the running instance");
+    if let Some(path) = open_project_arg(args, std::path::Path::new(&cwd)) {
+        tracing::info!(project = %path, "Forwarded launch asked to open a project");
+        app.state::<PendingOpenProject>().set(path);
+        if let Err(e) = app.emit(OPEN_PROJECT_EVENT, ()) {
+            tracing::warn!(error = %e, "Failed to announce the project to open");
+        }
+    }
     if let Err(e) = crate::tray::restore_main_window(app) {
         tracing::warn!(error = %e, "Failed to focus the running Snipsy");
     }
@@ -88,6 +144,32 @@ mod tests {
         );
         assert_eq!(elevated_parent_pid(args(&["snipsy.exe", "--elevated"])), None);
         assert_eq!(elevated_parent_pid(args(&["snipsy.exe", "--elevated-from=abc"])), None);
+    }
+
+    #[test]
+    fn reads_the_project_to_open() {
+        let cwd = std::path::Path::new("/work");
+        assert_eq!(open_project_arg(args(&["snipsy.exe"]), cwd), None);
+        assert_eq!(open_project_arg(args(&["snipsy.exe", "--open-project"]), cwd), None);
+        assert_eq!(
+            open_project_arg(args(&["snipsy.exe", "--open-project", "demo"]), cwd),
+            Some(cwd.join("demo").to_string_lossy().into_owned())
+        );
+        let absolute = std::env::temp_dir().join("demo").to_string_lossy().into_owned();
+        assert_eq!(
+            open_project_arg(args(&["snipsy.exe", &format!("--open-project={absolute}")]), cwd),
+            Some(absolute.clone())
+        );
+        // The first argument is the program, never the flag.
+        assert_eq!(open_project_arg(args(&["--open-project", "--open-project", &absolute]), cwd), Some(absolute));
+    }
+
+    #[test]
+    fn pending_project_is_taken_once() {
+        let pending = PendingOpenProject::new(Some("a".into()));
+        pending.set("b".into());
+        assert_eq!(pending.take().as_deref(), Some("b"));
+        assert_eq!(pending.take(), None);
     }
 
     #[test]

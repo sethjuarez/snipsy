@@ -44,8 +44,7 @@ pub fn system() -> Box<dyn Clipboard> {
     Box::new(platform::SystemClipboard)
 }
 
-pub const NO_CLIPBOARD_TEXT: &str =
-    "{{clipboard}} needs text on the clipboard, but the clipboard has no text.";
+pub use snipsy_core::tokens::NO_CLIPBOARD_TEXT;
 
 /// One per delivery: snapshots once before Snipsy's first write, tracks the
 /// writes, and restores in [`ClipboardGuard::finish`].

@@ -17,7 +17,7 @@ It edits the same JSON files the app reads:
 - Fields it doesn't know about are kept.
 - Files are written atomically.
 
-It never prompts, never runs an automation, never opens a browser or launches a program, and never reaches the network.
+It never prompts, never types or touches the clipboard, and never runs an automation. Only `open` starts anything, and that's Snipsy itself. Only `project check --live` reaches the network, with short read-only requests to `waitFor` targets.
 
 ## Install
 
@@ -76,19 +76,99 @@ Warnings never fail a command. Examples are a duplicate hotkey, or a program or 
 |---|---|
 | `project new [DIR] --name --description` | Create a project. |
 | `project show`, `project set`, `project validate` | Show, rename or describe, and validate the project. `validate` exits `3` on errors. |
-| `snippet add\|list\|show\|update\|remove` | Text snippets. Text comes from `--text`, `--text-file <path>` or `--text-file -` (stdin). Options: `--hotkey`, `--delivery fast-type\|paste`, `--type-delay`, `--typo-chance`, `--type-variation`, `--shift-enter`, `--raw`. |
+| `project check [--live]` | Validate, then (with `--live`) check this machine: `launchApp` programs exist and `waitFor` URLs and ports answer. Never launches anything. |
+| `apply <spec> [--dry-run] [--prune]` | Create or update the whole project from one spec file. See [Project spec](#project-spec). |
+| `export [--out FILE]` | Write the project as a spec. |
+| `open` | Make the running app open (or reload) the project, or start Snipsy with it. |
+| `snippet add\|list\|show\|update\|remove\|preview` | Text snippets. Text comes from `--text`, `--text-file <path>` or `--text-file -` (stdin). Options: `--hotkey`, `--delivery fast-type\|paste`, `--type-delay`, `--typo-chance`, `--type-variation`, `--shift-enter`, `--raw`. `preview <id> [--spec FILE]` prints the text exactly as the app would type it, with variables, dates and random values resolved, without typing anything. |
+| `image add <file>\|list\|remove <key>` | PNG or JPEG images, copied into `images/` and used in text as `{{image:<key>}}`. `remove` refuses images a snippet uses. |
 | `var set\|list\|remove` | Project variables, used as `{{var:name}}`. |
 | `automation add\|list\|show\|update\|remove` | Automations, with an optional `--hotkey`. |
 | `automation step add\|remove` | Ordered steps of an automation. |
 | `automation action add <automation> open-site\|launch-app\|wait-for` | Append an action to `--step`, or to the last step by default. |
 | `automation action remove <automation> <action>` | Remove an action. |
 | `hotkey list`, `hotkey set\|clear text\|video\|automation <id> [accel]` | Hotkeys, in Tauri accelerator format such as `CmdOrControl+Shift+1`. |
-| `schema [project\|text-snippets\|video-snippets\|automation]` | Print the JSON Schema, generated from the app's Rust types. |
+| `schema [project\|text-snippets\|video-snippets\|automation\|spec]` | Print the JSON Schema, generated from the app's Rust types. |
 | `skill` | Print the agent skill (`SKILL.md`) that teaches an agent how to use the CLI. |
 
 Run `snipsy-cli <command> --help` for every option.
 
-## Example
+## Project spec
+
+A spec is one JSON file that describes a whole project: name and description, variables, text and video snippets, automations with their ordered steps and actions, hotkeys, and images. `snipsy-cli schema spec` prints its JSON Schema.
+
+```json title="demo.snipsy.json"
+{
+  "specVersion": 1,
+  "project": { "name": "Contoso chat demo", "description": "Local web app tour" },
+  "variables": [
+    { "name": "customer", "value": "Contoso" },
+    { "name": "port", "value": "5173" }
+  ],
+  "textSnippets": [
+    {
+      "id": "ask",
+      "title": "Ask the bot",
+      "text": "What did {{var:customer}} order last week?{{cursor}}",
+      "hotkey": "CmdOrControl+Shift+1",
+      "shiftEnter": true
+    },
+    {
+      "id": "brand",
+      "title": "Brand reply",
+      "text": "Thanks from {{var:customer}}! {{image:logo.png}}",
+      "hotkey": "CmdOrControl+Shift+2"
+    }
+  ],
+  "automations": [
+    {
+      "id": "setup",
+      "title": "Set up the demo",
+      "hotkey": "CmdOrControl+Shift+9",
+      "contributionGroups": [
+        {
+          "id": "start",
+          "title": "Start the app",
+          "contributions": [
+            { "kind": "launchApp", "id": "dev", "path": "npm", "args": ["run", "dev"],
+              "workingDir": "C:/src/contoso-chat", "skipIfRunning": true },
+            { "kind": "waitFor", "id": "ready", "target": "url",
+              "url": "http://localhost:{{var:port}}/", "timeoutMs": 60000 }
+          ]
+        },
+        {
+          "id": "open",
+          "title": "Open it",
+          "contributions": [
+            { "kind": "openSite", "id": "site", "url": "http://localhost:{{var:port}}/", "title": "Contoso chat" }
+          ]
+        }
+      ]
+    }
+  ],
+  "images": [{ "key": "logo.png", "source": "assets/logo.png" }]
+}
+```
+
+```sh
+snipsy-cli --project my-demo apply demo.snipsy.json --dry-run   # show the plan, write nothing
+snipsy-cli --project my-demo apply demo.snipsy.json             # create or update the project
+snipsy-cli --project my-demo project check --live               # is this machine ready?
+snipsy-cli --project my-demo snippet preview ask                # What did Contoso order last week?
+snipsy-cli --project my-demo open                               # show it in Snipsy
+```
+
+How `apply` works:
+- A missing or empty folder becomes a new project. An existing project is updated to match the spec.
+- Items are matched by `id` (variables by `name`, images by `key`, videos by `file`), so applying the same spec twice changes nothing.
+- A list you leave out is left as it is. Items that aren't in the spec are kept, unless you pass `--prune`.
+- Fields the spec doesn't mention, including ones the CLI doesn't know, keep their values.
+- The result is validated with the app's rules. If it would be invalid, nothing is written.
+- `images` and `videos` copy files into the project. `source` is relative to the spec file. Images must be PNG or JPEG. Videos are copied as they are, without being checked or converted.
+
+`export` writes the project as a spec, with its images and videos as sources. Applying that spec to an empty folder rebuilds the same project.
+
+## One item at a time
 
 ```sh
 snipsy-cli --json project new my-demo --name "Contoso chat demo"
@@ -109,10 +189,12 @@ snipsy-cli --json --project my-demo project validate
 
 ## Using it while the app is open
 
-Snipsy doesn't watch project files. If the project is open in the app, close it and open it again (Recent Projects) to see edits made with the CLI. Don't edit a project while a demo is running.
+Snipsy doesn't watch project files. After editing, run `snipsy-cli open` to make the app open or reload the project. If Snipsy isn't running, `open` starts it with that project. If you have unsaved edits in the app, it asks before switching. Don't edit a project while a demo is running.
+
+`open` looks for the app next to `snipsy-cli` first (where the installer puts both), then in the usual install folders. Set `SNIPSY_APP` to the app's full path to use a different build.
 
 Edits from the CLI take a lock, so two edits can't interleave. A second edit exits `4` with `busy`.
 
 ## For AI agents
 
-The repository includes an agent skill at `skills/snipsy-authoring/SKILL.md`. It teaches an agent the workflow (variables, snippets, automations, hotkeys, validate) and includes a complete worked example.
+The repository includes an agent skill at `skills/snipsy-authoring/SKILL.md`. It teaches an agent the spec-first workflow (write a spec, `apply --dry-run`, `apply`, `project check --live`, `snippet preview`, `open`) and includes a complete worked example.

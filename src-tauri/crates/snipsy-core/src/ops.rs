@@ -71,17 +71,30 @@ pub fn mutate<T: Serialize>(
     dir: &Path,
     edit: impl FnOnce(&mut RawProject) -> OpResult<T>,
 ) -> OpResult<Outcome<T>> {
+    mutate_with(dir, true, |raw, _| edit(raw))
+}
+
+/// [`mutate`], but `edit` also sees the report from before the edit, and
+/// nothing is written unless `commit` is set (a dry run still reports the
+/// files it would touch).
+pub fn mutate_with<T: Serialize>(
+    dir: &Path,
+    commit: bool,
+    edit: impl FnOnce(&mut RawProject, &Report) -> OpResult<T>,
+) -> OpResult<Outcome<T>> {
     let _lock = ProjectLock::acquire(dir)?;
     let mut raw = RawProject::load(dir)?;
     let before = validate::validate(&raw);
-    let result = edit(&mut raw)?;
+    let result = edit(&mut raw, &before)?;
     let after = validate::validate(&raw);
     let added = after.new_errors(&before);
     if !added.is_empty() {
         return Err(OpError::Rejected(added));
     }
     let files = raw.touched_files();
-    raw.commit()?;
+    if commit {
+        raw.commit()?;
+    }
     Ok(Outcome {
         result,
         files,

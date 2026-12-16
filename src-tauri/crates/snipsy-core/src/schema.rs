@@ -5,8 +5,9 @@ use schemars::schema_for;
 use serde_json::Value;
 
 use crate::models::{Project, Script, TextSnippet, VideoSnippet};
+use crate::spec::ProjectSpec;
 
-pub const SCHEMA_NAMES: [&str; 4] = ["project", "text-snippets", "video-snippets", "automation"];
+pub const SCHEMA_NAMES: [&str; 5] = ["project", "text-snippets", "video-snippets", "automation", "spec"];
 
 /// Schema for one project file, by name (see [`SCHEMA_NAMES`]).
 pub fn schema(name: &str) -> Option<Value> {
@@ -15,6 +16,7 @@ pub fn schema(name: &str) -> Option<Value> {
         "text-snippets" => schema_for!(Vec<TextSnippet>),
         "video-snippets" => schema_for!(Vec<VideoSnippet>),
         "automation" => schema_for!(Script),
+        "spec" => schema_for!(ProjectSpec),
         _ => return None,
     };
     serde_json::to_value(schema).ok()

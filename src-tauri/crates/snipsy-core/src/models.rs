@@ -30,9 +30,12 @@ pub struct ProjectVariable {
 pub struct TextSnippet {
     pub id: String,
     pub title: String,
+    #[serde(default)]
     pub description: String,
     pub text: String,
+    #[serde(default)]
     pub hotkey: String,
+    #[serde(default)]
     pub delivery: DeliveryMethod,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub type_delay: Option<u32>,
@@ -82,9 +85,10 @@ pub enum StreamDeckIcon {
     },
 }
 
-#[derive(Debug, Clone, JsonSchema, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, JsonSchema, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "kebab-case")]
 pub enum DeliveryMethod {
+    #[default]
     FastType,
     Paste,
 }
@@ -196,6 +200,7 @@ pub struct TransitionAction {
 pub struct Script {
     pub id: String,
     pub title: String,
+    #[serde(default)]
     pub description: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hotkey: Option<String>,

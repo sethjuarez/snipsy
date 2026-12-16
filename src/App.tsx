@@ -37,6 +37,7 @@ import { computePreflight, liveArmedCount, shouldConfirmDemoStart } from "./util
 import { getBackend } from "./services";
 import { describeArchive, exportOpenProject } from "./utils/projectArchive";
 import { auditaurListen } from "./services/auditaur";
+import { openRequestedProject } from "./utils/openRequests";
 import { collectHotkeyOwners, describeHotkeyIssues, type HotkeyOwner } from "./utils/hotkeys";
 import { duplicateAutomation, duplicateTextSnippet, duplicateVideoSnippet } from "./utils/duplicate";
 import { toastDuration, upsertToast } from "./utils/toasts";
@@ -84,6 +85,10 @@ function App() {
   const playVideo = useProjectStore((s) => s.playVideo);
   const closeProject = useProjectStore((s) => s.closeProject);
   const autoOpenLastProject = useProjectStore((s) => s.autoOpenLastProject);
+  // Bumped when the open project is reloaded from outside (snipsy-cli open) so
+  // file lists refresh even though the path is unchanged.
+  const [projectRevision, setProjectRevision] = useState(0);
+  const startedUpRef = useRef(false);
 
   const [activeView, setActiveView] = useState<AppView>("home");
   const [showForm, setShowForm] = useState(false);
@@ -182,7 +187,7 @@ function App() {
     return () => {
       cancelled = true;
     };
-  }, [projectPath, activeView]);
+  }, [projectPath, activeView, projectRevision]);
   const availableVideoFiles = videoAvailability?.projectPath === projectPath ? videoAvailability.files : null;
   const handleVideosChange = useCallback((relativePaths: string[]) => {
     if (projectPath) setVideoAvailability({ projectPath, files: new Set(relativePaths) });
@@ -201,7 +206,7 @@ function App() {
     return () => {
       cancelled = true;
     };
-  }, [projectPath, activeView]);
+  }, [projectPath, activeView, projectRevision]);
   const availableImageKeys = imageAvailability?.projectPath === projectPath ? imageAvailability.keys : null;
   const handleImagesChange = useCallback((keys: string[]) => {
     if (projectPath) setImageAvailability({ projectPath, keys: new Set(keys) });
@@ -220,10 +225,17 @@ function App() {
     // A webview reload resets demoMode to false while the backend may still
     // hold hotkeys; reset the backend so the two sides agree.
     void useProjectStore.getState().reconcileDemoMode();
-    void autoOpenLastProject();
+    // Runs once per app instance (StrictMode runs effects twice): a project
+    // passed with --open-project wins over the last opened one.
+    if (!startedUpRef.current) {
+      startedUpRef.current = true;
+      openRequestedProject(backend, (path) => useProjectStore.getState().openProject(path))
+        .then((opened) => (opened ? undefined : autoOpenLastProject()))
+        .catch((error: unknown) => showToast("Couldn't open project", String(error), "error"));
+    }
     // Silent update check on startup
     useUpdateStore.getState().checkForUpdate();
-  }, [autoOpenLastProject]);
+  }, [autoOpenLastProject, showToast]);
 
   // Listen for tray "Exit Demo Mode" event
   useEffect(() => {
@@ -410,6 +422,28 @@ function App() {
       },
     });
   }, [activeSaveState, closeActiveEditor]);
+
+  // snipsy-cli open: a running app opens (or reloads) the requested project,
+  // after the usual prompt about unsaved editor changes.
+  const guardEditorExitRef = useRef(guardEditorExit);
+  guardEditorExitRef.current = guardEditorExit;
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    auditaurListen("open-project-requested", () => {
+      guardEditorExitRef.current(() => {
+        openRequestedProject(backend, (path) => useProjectStore.getState().openProject(path))
+          .then((opened) => {
+            if (opened) setProjectRevision((revision) => revision + 1);
+          })
+          .catch((error: unknown) => showToast("Couldn't open project", String(error), "error"));
+      });
+    })
+      .then((fn) => { unlisten = fn; })
+      .catch((error: unknown) => {
+        console.warn("Failed to register open-project-requested listener", error);
+      });
+    return () => unlisten?.();
+  }, [showToast]);
   const requestCloseActiveEditor = useCallback(() => guardEditorExit(() => {}), [guardEditorExit]);
 
   const handleExportProject = async () => {
@@ -709,6 +743,7 @@ function App() {
             )}
             {activeView === "images" && projectPath && (
               <ImageList
+                key={projectRevision}
                 ref={imageListRef}
                 projectPath={projectPath}
                 textSnippets={textSnippets}
@@ -760,6 +795,7 @@ function App() {
             )}
             {activeView === "videos" && projectPath && (
               <VideoList
+                key={projectRevision}
                 ref={videoListRef}
                 projectPath={projectPath}
                 videoSnippets={videoSnippets}

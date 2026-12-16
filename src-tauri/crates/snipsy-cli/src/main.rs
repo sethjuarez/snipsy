@@ -1,7 +1,8 @@
 //! `snipsy-cli`: create and edit Snipsy projects from scripts and AI agents.
 //!
-//! Never prompts, never runs anything, never touches the network or the
-//! launch trust store. Exit codes: 0 ok, 2 usage, 3 invalid, 4 runtime.
+//! Never prompts and never touches the launch trust store. Only `open` starts
+//! anything (the Snipsy app), and only `project check --live` uses the network
+//! (it probes waitFor targets). Exit codes: 0 ok, 2 usage, 3 invalid, 4 runtime.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -12,9 +13,11 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use snipsy_core::models::DeliveryMethod;
 use snipsy_core::ops::{self, ActionInput, HotkeyOwnerKind, OpError, SnippetFields};
-use snipsy_core::store::{self, RawProject, StoreError};
-use snipsy_core::validate::Issue;
-use snipsy_core::schema;
+use snipsy_core::snippet_text::{parse_snippet, Segment};
+use snipsy_core::spec::{self, ApplyOptions};
+use snipsy_core::store::{self, ProjectLock, RawProject, StoreError};
+use snipsy_core::validate::{Issue, Report};
+use snipsy_core::{check, images, preview, schema};
 
 const EXIT_USAGE: u8 = 2;
 const EXIT_INVALID: u8 = 3;
@@ -27,7 +30,7 @@ const SKILL: &str = include_str!("../../../../skills/snipsy-authoring/SKILL.md")
 #[command(
     name = "snipsy-cli",
     version,
-    about = "Create and edit Snipsy demo projects. Never prompts and never runs anything.",
+    about = "Create and edit Snipsy demo projects. Never prompts; only `open` starts anything.",
     after_help = "Exit codes: 0 ok, 2 usage, 3 invalid input or project, 4 runtime error (not found, busy, I/O)."
 )]
 struct Cli {
@@ -58,6 +61,28 @@ enum Command {
     /// Hotkeys of snippets and automations.
     #[command(subcommand)]
     Hotkey(HotkeyCmd),
+    /// Images pasted by {{image:<key>}} in text snippets.
+    #[command(subcommand)]
+    Image(ImageCmd),
+    /// Create or update the project from a spec file. Re-applying an applied spec changes nothing.
+    Apply {
+        /// Spec file (see `snipsy-cli schema spec`). Relative asset sources resolve from its folder.
+        spec: PathBuf,
+        /// Print the plan without writing anything.
+        #[arg(long)]
+        dry_run: bool,
+        /// Also remove what the spec doesn't list (an omitted list counts as empty).
+        #[arg(long)]
+        prune: bool,
+    },
+    /// Write the project as a spec that `apply` turns back into the same project.
+    Export {
+        /// Write to this file instead of stdout. Asset sources are relative to its folder.
+        #[arg(long, value_name = "FILE")]
+        out: Option<PathBuf>,
+    },
+    /// Make the running Snipsy app open (or reload) the project, starting it if needed.
+    Open,
     /// Print the JSON Schema of a project file (or all of them).
     Schema {
         #[arg(value_parser = clap::builder::PossibleValuesParser::new(schema::SCHEMA_NAMES))]
@@ -88,6 +113,12 @@ enum ProjectCmd {
     },
     /// Check the whole project. Exits 3 when it has errors.
     Validate,
+    /// Pre-demo check: validation, plus with --live whether launchApp programs exist
+    /// on this machine and waitFor targets answer. Never launches anything.
+    Check {
+        #[arg(long)]
+        live: bool,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -164,6 +195,23 @@ enum SnippetCmd {
     },
     /// Remove a text snippet.
     Remove { id: String },
+    /// Print the text a snippet delivers, tokens resolved. Never types or reads the clipboard.
+    Preview {
+        id: String,
+        /// Preview from a spec file instead of a project.
+        #[arg(long, value_name = "FILE")]
+        spec: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+enum ImageCmd {
+    /// Copy a PNG or JPEG into the project's images/ folder. Prints its key.
+    Add { file: PathBuf },
+    /// List the project's images.
+    List,
+    /// Delete an image no snippet uses.
+    Remove { key: String },
 }
 
 #[derive(Subcommand)]
@@ -533,30 +581,28 @@ fn run_project(dir: &Path, cmd: ProjectCmd) -> CmdResult {
             |_| "Updated project.".into(),
             |raw| ops::set_project(raw, name.as_deref(), description.as_deref()),
         ),
-        ProjectCmd::Validate => {
-            let report = ops::check(dir)?;
-            let mut lines: Vec<String> = report.errors.iter().map(|i| format!("error: {}", issue_line(i))).collect();
-            lines.extend(report.warnings.iter().map(|i| format!("warning: {}", issue_line(i))));
-            let data = json!({ "valid": report.is_valid(), "errors": report.errors, "warnings": report.warnings });
-            if report.is_valid() {
-                lines.push(format!("Project is valid ({} warning(s)).", report.warnings.len()));
-                Ok(Done { message: lines.join("\n"), data, warnings: Vec::new() })
-            } else {
-                let count = report.errors.len();
-                for line in &lines {
-                    eprintln!("{line}");
-                }
-                Err(Failure {
-                    issues: report.errors,
-                    data: Some(data),
-                    ..Failure::new(
-                        "validation_failed",
-                        EXIT_INVALID,
-                        format!("Project has {count} error(s)."),
-                    )
-                })
-            }
+        ProjectCmd::Validate => reported(ops::check(dir)?),
+        ProjectCmd::Check { live } => reported(check::check(dir, live)?),
+    }
+}
+
+fn reported(report: Report) -> CmdResult {
+    let mut lines: Vec<String> = report.errors.iter().map(|i| format!("error: {}", issue_line(i))).collect();
+    lines.extend(report.warnings.iter().map(|i| format!("warning: {}", issue_line(i))));
+    let data = json!({ "valid": report.is_valid(), "errors": report.errors, "warnings": report.warnings });
+    if report.is_valid() {
+        lines.push(format!("Project is valid ({} warning(s)).", report.warnings.len()));
+        Ok(Done { message: lines.join("\n"), data, warnings: Vec::new() })
+    } else {
+        let count = report.errors.len();
+        for line in &lines {
+            eprintln!("{line}");
         }
+        Err(Failure {
+            issues: report.errors,
+            data: Some(data),
+            ..Failure::new("validation_failed", EXIT_INVALID, format!("Project has {count} error(s)."))
+        })
     }
 }
 
@@ -591,8 +637,174 @@ fn run_snippet(dir: &Path, cmd: SnippetCmd) -> CmdResult {
             edited(dir, |_| format!("Updated {id}."), |raw| ops::update_snippet(raw, &id, fields))
         }
         SnippetCmd::Remove { id } => edited(dir, |_| format!("Removed {id}."), |raw| ops::remove_snippet(raw, &id)),
+        SnippetCmd::Preview { id, spec: spec_file } => {
+            let shown = match spec_file {
+                Some(path) => preview::preview_in_spec(&spec::load_spec(&path)?.0, &id),
+                None => preview::preview_in_project(dir, &id),
+            }
+            .map_err(|e| Failure::new("invalid", EXIT_INVALID, e))?;
+            for note in &shown.notes {
+                eprintln!("note: {note}");
+            }
+            Ok(Done { message: shown.text.clone(), data: to_value(&shown), warnings: Vec::new() })
+        }
     }
 }
+
+fn runtime(error: String) -> Failure {
+    Failure::new("io", EXIT_RUNTIME, error)
+}
+
+fn image_users(dir: &Path, key: &str) -> Result<Vec<String>, Failure> {
+    let data = store::load_project_data(dir).map_err(|e| Failure::new("broken", EXIT_RUNTIME, e))?;
+    Ok(data
+        .text_snippets
+        .iter()
+        .filter(|s| {
+            parse_snippet(&s.text, s.raw.unwrap_or(false))
+                .map(|segments| segments.iter().any(|seg| matches!(seg, Segment::Image(k) if k == key)))
+                .unwrap_or(false)
+        })
+        .map(|s| s.id.clone())
+        .collect())
+}
+
+fn run_image(dir: &Path, cmd: ImageCmd) -> CmdResult {
+    match cmd {
+        ImageCmd::Add { file } => {
+            let _lock = ProjectLock::acquire(dir)?;
+            let image = images::import_image_file(dir, &file).map_err(|e| Failure::new("invalid", EXIT_INVALID, e))?;
+            Ok(Done { message: image.key.clone(), data: to_value(&image), warnings: Vec::new() })
+        }
+        ImageCmd::List => {
+            let list = images::list_images(dir).map_err(runtime)?;
+            let rows = list.iter().map(|i| format!("{}\t{}x{}\t{} bytes", i.key, i.width, i.height, i.bytes)).collect();
+            Ok(table(to_value(&list), rows, "No images."))
+        }
+        ImageCmd::Remove { key } => {
+            let _lock = ProjectLock::acquire(dir)?;
+            let users = image_users(dir, &key)?;
+            if !users.is_empty() {
+                return Err(Failure::new(
+                    "in_use",
+                    EXIT_INVALID,
+                    format!("Image \"{key}\" is used by: {}. Remove it from those snippets first.", users.join(", ")),
+                ));
+            }
+            images::delete_image(dir, &key).map_err(|e| Failure::new("not_found", EXIT_RUNTIME, e))?;
+            Ok(Done { message: format!("Removed {key}."), data: json!({ "key": key }), warnings: Vec::new() })
+        }
+    }
+}
+
+fn label(value: impl Serialize) -> String {
+    to_value(value).as_str().unwrap_or_default().to_string()
+}
+
+fn run_apply(dir: &Path, spec_file: &Path, options: ApplyOptions) -> CmdResult {
+    let (project_spec, base) = spec::load_spec(spec_file)?;
+    let applied = spec::apply(dir, &project_spec, &base, options)?;
+    let mut lines: Vec<String> = applied
+        .changes
+        .iter()
+        .map(|c| format!("{} {} {}", label(c.action), label(c.kind), c.id))
+        .collect();
+    let verb = if applied.dry_run { "Would change" } else { "Changed" };
+    lines.push(if applied.changes.is_empty() && applied.files.is_empty() {
+        "Up to date; nothing to change.".to_string()
+    } else {
+        format!("{verb} {} item(s) in {} file(s){}.", applied.changes.len(), applied.files.len(), if applied.created { " (new project)" } else { "" })
+    });
+    Ok(Done { message: lines.join("\n"), warnings: applied.warnings.clone(), data: to_value(&applied) })
+}
+
+fn run_export(dir: &Path, out: Option<PathBuf>) -> CmdResult {
+    let spec_dir = match &out {
+        Some(path) => std::path::absolute(path)
+            .map_err(|e| runtime(e.to_string()))?
+            .parent()
+            .map(Path::to_path_buf),
+        None => std::env::current_dir().ok(),
+    };
+    let exported = spec::export(dir, spec_dir.as_deref()).map_err(|e| Failure::new("broken", EXIT_RUNTIME, e))?;
+    let data = to_value(&exported);
+    let text = serde_json::to_string_pretty(&data).expect("JSON");
+    match out {
+        Some(path) => {
+            if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| runtime(format!("Failed to create {}: {e}", parent.display())))?;
+            }
+            store::write_atomic(&path, format!("{text}\n").as_bytes())
+                .map_err(|e| runtime(format!("Failed to write {}: {e}", path.display())))?;
+            Ok(Done { message: format!("Wrote {}", path.display()), data: json!({ "out": path, "spec": data }), warnings: Vec::new() })
+        }
+        None => Ok(Done { message: text, data, warnings: Vec::new() }),
+    }
+}
+
+/// Where the Snipsy app is: $SNIPSY_APP, next to this CLI (installed builds),
+/// then the default per-user and per-machine install folders.
+fn find_app() -> Result<PathBuf, Failure> {
+    if let Some(path) = std::env::var_os("SNIPSY_APP").filter(|p| !p.is_empty()) {
+        let path = PathBuf::from(path);
+        return if path.is_file() {
+            Ok(path)
+        } else {
+            Err(Failure::new("app_not_found", EXIT_RUNTIME, format!("SNIPSY_APP points to {}, which doesn't exist.", path.display())))
+        };
+    }
+    let exe = if cfg!(windows) { "snipsy.exe" } else { "snipsy" };
+    let mut candidates = Vec::new();
+    if let Some(here) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) {
+        candidates.push(here.join(exe));
+    }
+    for var in ["LOCALAPPDATA", "ProgramFiles"] {
+        if let Some(root) = std::env::var_os(var) {
+            candidates.push(PathBuf::from(root).join("Snipsy").join(exe));
+        }
+    }
+    if cfg!(target_os = "macos") {
+        candidates.push(PathBuf::from("/Applications/Snipsy.app/Contents/MacOS/snipsy"));
+    }
+    candidates.into_iter().find(|p| p.is_file()).ok_or_else(|| {
+        Failure::new("app_not_found", EXIT_RUNTIME, "Couldn't find the Snipsy app. Set SNIPSY_APP to its path.")
+    })
+}
+
+fn run_open(dir: &Path) -> CmdResult {
+    let dir = std::path::absolute(dir).map_err(|e| runtime(e.to_string()))?;
+    if !dir.join("project.json").is_file() {
+        return Err(StoreError::NotAProject(dir.display().to_string()).into());
+    }
+    let app = find_app()?;
+    let mut command = std::process::Command::new(&app);
+    command
+        .arg(OPEN_PROJECT_ARG)
+        .arg(&dir)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+    }
+    command
+        .spawn()
+        .map_err(|e| runtime(format!("Failed to start {}: {e}", app.display())))?;
+    Ok(Done {
+        message: format!("Asked Snipsy to open {}", dir.display()),
+        data: json!({ "dir": dir, "app": app }),
+        warnings: Vec::new(),
+    })
+}
+
+/// The app argument that opens a project; a running app receives it through
+/// its single-instance handler.
+const OPEN_PROJECT_ARG: &str = "--open-project";
 
 fn count_actions(automation: &Value) -> (usize, usize) {
     let steps = automation
@@ -772,6 +984,10 @@ fn run(cli: Cli) -> CmdResult {
         Command::Automation(cmd) => run_automation(&dir, cmd),
         Command::Var(cmd) => run_var(&dir, cmd),
         Command::Hotkey(cmd) => run_hotkey(&dir, cmd),
+        Command::Image(cmd) => run_image(&dir, cmd),
+        Command::Apply { spec, dry_run, prune } => run_apply(&dir, &spec, ApplyOptions { prune, dry_run }),
+        Command::Export { out } => run_export(&dir, out),
+        Command::Open => run_open(&dir),
         Command::Schema { name } => {
             let data = match name {
                 Some(name) => schema::schema(&name).expect("known schema name"),
